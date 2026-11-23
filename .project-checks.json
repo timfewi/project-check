@@ -1,5 +1,6 @@
 {
-  "version": 2,
+  "version": 3,
+  "environment": { "kind": "nix-devshell" },
   "warnings": "fail",
   "checks": [{
     "name": "project-check-fast",
