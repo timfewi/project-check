@@ -3,7 +3,7 @@
 ## Add a check to your project
 
 Get `project-check` on your `PATH`, or pass the same arguments through
-`nix run github:timfewi/project-check-nix --`. From your project root, create
+`nix run github:timfewi/project-check --`. From your project root, create
 `.project-checks.json`. For example, in a Python project with `unittest` tests
 in `tests/`:
 
@@ -31,7 +31,7 @@ Put slow checks in `full` only. Put checks you want in both runs in both
 profiles. If a run is `blocked`, read the diagnostic and make the required tools
 available. If it `failed`, inspect the failing check's output.
 
-**Using Nix?** Pin `github:timfewi/project-check-nix` as a flake input and add
+**Using Nix?** Pin `github:timfewi/project-check` as a flake input and add
 `project-check.packages.${system}.project-check` to your devShell's packages.
 Keep `flake.lock` in Git. For checks to use that devShell even when the runner
 is launched outside it, use manifest `"version": 3` and add
