@@ -1,0 +1,59 @@
+# Contract
+
+Run commands from the project root. See the [guide](guide.md) for examples.
+
+| Command | What it does |
+| --- | --- |
+| `project-check baseline` | Run just the built-in Python scan. No manifest needed. |
+| `project-check fast` / `full` | Run the baseline and checks tagged with that profile. `full` does not implicitly include `fast`. |
+| `project-check watch` | Run `fast` on startup and after batched edits. An invalid manifest blocks checks until repaired. |
+| `project-check migrate` | Preview a schema upgrade if needed; add `--write` to apply it. No checks run. |
+
+- `--plan` checks prerequisites, not results. It may evaluate the declared
+  devShell, but runs no checks and does not render docs. `ready` is not `passed`.
+- `--plan --changed` adds Git relevance for tracked and untracked, non-ignored
+  paths. A check without `input_paths` is `unknown`. Changes to the manifest,
+  `flake.nix`, or `flake.lock` mark all checks affected. The baseline is always
+  required; relevance never skips checks.
+- `--json` emits a version 1 runner report (one JSON object per report in watch).
+  A passing run or ready plan exits `0`; failure or a blocker exits `1`.
+  Failure takes precedence over a blocker. CLI usage errors exit `2`.
+  A migration preview that finds an upgrade is needed exits `1`.
+- `blocked` means a prerequisite is missing or unusable, not that the code
+  passed. A check timeout or output overflow fails the check. A baseline with
+  no supported files is `not applicable`; parser errors fail it. A run with
+  no applicable checks does not pass.
+
+## `.project-checks.json`
+
+Use a supported `version` (1–3) and a nonempty `checks` array. The schema
+rejects unknown fields. Upgrade old runners before relying on newer fields.
+
+| Field | Meaning |
+| --- | --- |
+| `name`, `argv` | Unique lowercase name; program and arguments as a JSON string array. No shell expansion. |
+| `requires`, `profiles` | Nonempty arrays of required programs and selected profiles (`fast`, `full`). |
+| `timeout_seconds`, `cwd` | Required timeout in `(0, 3600]`; optional directory within the project (default `.`). |
+| `watch_ignore` | Top-level glob list for watch. The manifest itself stays watched. |
+| `input_paths` (v2+) | Exact relative files or directories ending in `/`. No globs. Used only for changed plans. |
+| `warnings`, `expected_warnings` (v2+) | Warning policy and exact-line exceptions. See below. |
+| `environment` (v3) | Optional `{"kind":"nix-devshell"}`. `shell` defaults to `default`; `timeout_seconds` defaults to `600`. |
+
+`warnings` can be `report` (show warnings) or `fail` (fail on unexpected
+warnings). A check's policy overrides the manifest default, which is `fail` in
+v1 and `report` in v2/v3. A check with `expected_warnings` implies `fail` and
+cannot use `report`. Each exception has an exact `message` line, a `reason`, and
+a `max_count`. No warning exception can turn a nonzero command exit into a pass.
+
+## `.dependency-docs.json`
+
+Use `version: 1`, named `sources`, and `templates` with `source` and `target`
+paths. Source kinds are `json` and `toml` (with `path`), `python-literal` (with
+`path` and a top-level `symbol`), or `nix` (with an `attribute`). Templates use
+`{{source.key}}`, optionally with `| json` or `| table`. Paths must stay inside
+the project without symlinks. Targets must be `.md` files in existing directories.
+
+`project-docs` reads without writing and exits `1` for stale output.
+`project-docs --write` refreshes only the declared targets. `fast`, `full`, and
+`watch` runs do this automatically when the manifest exists; `baseline` and
+`--plan` never write docs. Nothing is staged or published.
