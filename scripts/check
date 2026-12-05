@@ -5,11 +5,34 @@ if [[ "${1:-}" != fast || "$#" -ne 1 ]]; then
   echo "Usage: bash scripts/check fast" >&2
   exit 2
 fi
-just --fmt --check
-mapfile -d '' -t nix_files < <(git ls-files --cached --others --exclude-standard -z -- '*.nix')
-nix fmt --no-write-lock-file -- --check "${nix_files[@]}"
-# Git-backed sources exclude ignored caches and build output from the store.
-# New source files must be tracked (intent-to-add is sufficient) before checking.
+query_paths() {
+  if ! git ls-files -z "$@"; then
+    echo "Cannot verify Git-backed Nix inputs: git ls-files failed." >&2
+    return 1
+  fi
+}
+
+(
+  paths=$(mktemp)
+  trap 'rm -f -- "$paths"' EXIT
+  query_paths --others --exclude-standard -- \
+    src tests .semgrep/portable 'packages/*.nix' \
+    Cargo.toml Cargo.lock flake.nix flake.lock devenv.nix devenv.yaml devenv.lock \
+    .project-checks.json justfile pyproject.toml scripts/check scripts/check-semgrep-tests.py > "$paths"
+  if [[ -s "$paths" ]]; then
+    echo "Untracked inputs would be missing from the Git-backed Nix source." >&2
+    echo "To include them without staging their contents, run:" >&2
+    while IFS= read -r -d '' path; do
+      printf '  git add -N -- %q\n' "$path" >&2
+    done < "$paths"
+    exit 1
+  fi
+
+  query_paths --cached --others --exclude-standard -- '*.nix' > "$paths"
+  mapfile -d '' -t nix_files < "$paths"
+  just --fmt --check
+  nix fmt --no-write-lock-file -- --check "${nix_files[@]}"
+)
 nix flake check --all-systems --no-write-lock-file --no-build .
 project_check_system="$(nix eval --impure --raw --expr builtins.currentSystem)"
 exec nix build --no-link --max-jobs 1 --cores 2 --no-write-lock-file \

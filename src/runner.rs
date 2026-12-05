@@ -400,6 +400,20 @@ pub fn compiler_cache(root: &Path) -> Option<PathBuf> {
     Some(cache)
 }
 
+fn selected(check: &Check, profile: &str) -> bool {
+    check.profiles.iter().any(|item| item == profile)
+}
+
+fn add_selection_notice(report: &mut Value, manifest: &Manifest, profile: &str) {
+    if matches!(profile, "fast" | "full")
+        && !manifest.checks.iter().any(|check| selected(check, profile))
+    {
+        report["selection_notice"] = json!(format!(
+            "No manifest checks selected for profile '{profile}'. Only the baseline and any automatic documentation check are selected."
+        ));
+    }
+}
+
 pub fn documentation_checks(
     root: &Path,
     manifest: &Manifest,
@@ -508,7 +522,7 @@ pub fn run(
     for check in checks {
         signals.check()?;
         reserved -= compact_capacity(&check.name)?;
-        let result = if check.profiles.iter().any(|item| item == profile) {
+        let result = if selected(&check, profile) {
             if !json_output {
                 println!("==> {}", check.name);
                 io::stdout().flush()?;
@@ -538,6 +552,7 @@ pub fn run(
     signals.check()?;
     let mut report =
         json!({"version":1,"profile":profile,"status":aggregate(&results),"checks":results});
+    add_selection_notice(&mut report, manifest, profile);
     if let Some(environment) = environment.report {
         report["environment"] = environment;
     }
@@ -550,6 +565,9 @@ pub fn run(
                 result["status"].as_str().unwrap_or("failed"),
                 result["name"].as_str().unwrap_or("unknown")
             );
+        }
+        if let Some(notice) = report["selection_notice"].as_str() {
+            println!("{notice}");
         }
         println!(
             "project-check {profile}: {}",
@@ -591,7 +609,7 @@ pub fn plan(
     }
     for check in documentation_checks(root, manifest, profile, tools)
         .iter()
-        .filter(|check| check.profiles.iter().any(|item| item == profile))
+        .filter(|check| selected(check, profile))
     {
         signals.check()?;
         let cwd = util::resolve_inside(root, &check.cwd).ok();
@@ -634,6 +652,7 @@ pub fn plan(
     };
     let mut report =
         json!({"version":1,"mode":"plan","profile":profile,"status":status,"checks":checks});
+    add_selection_notice(&mut report, manifest, profile);
     if let Some(environment) = environment.report {
         report["environment"] = environment;
     }

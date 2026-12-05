@@ -131,6 +131,90 @@ impl Fixture {
     }
 }
 
+fn gate_fixture() -> Fixture {
+    let fixture = Fixture::new();
+    let scripts = fixture.root.join("scripts");
+    fs::create_dir(scripts).unwrap();
+    fs::write(
+        fixture.root.join("scripts/check"),
+        include_bytes!("../scripts/check"),
+    )
+    .unwrap();
+    git(&fixture.root, &["add", "--", "scripts/check"]);
+    let bin = fixture.temporary.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    for tool in ["just", "nix"] {
+        marker_script(&bin.join(tool), &fixture.temporary.path().join(tool));
+    }
+    fixture
+}
+
+fn run_gate(fixture: &Fixture) -> Output {
+    let bin = fixture.temporary.path().join("bin");
+    let path = env::var_os("PATH").expect("test PATH");
+    let path = env::join_paths(std::iter::once(bin).chain(env::split_paths(&path))).unwrap();
+    isolated(Command::new("bash").current_dir(&fixture.root))
+        .args(["scripts/check", "fast"])
+        .env("PATH", path)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn nix_gate_rejects_missing_inputs_before_formatting_or_building() {
+    let fixture = gate_fixture();
+    fs::create_dir(fixture.root.join("tests")).unwrap();
+    let new_test = "tests/new test.rs";
+    fs::write(fixture.root.join(new_test), "compile_error!(\"broken\");\n").unwrap();
+    fs::write(fixture.root.join("tests/data\nfixture"), "input").unwrap();
+    let output = run_gate(&fixture);
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(
+        error.contains("missing from the Git-backed Nix source"),
+        "{error}"
+    );
+    assert!(
+        error.contains(r"git add -N -- tests/new\ test.rs"),
+        "{error}"
+    );
+    assert!(error.contains(r"$'tests/data\nfixture'"), "{error}");
+    assert!(!fixture.temporary.path().join("just").exists());
+    assert!(!fixture.temporary.path().join("nix").exists());
+}
+
+#[test]
+fn nix_gate_accepts_intent_to_add_and_skips_ignored_and_unrelated_paths() {
+    let fixture = gate_fixture();
+    fs::create_dir(fixture.root.join("tests")).unwrap();
+    let new_test = "tests/new test.rs";
+    fs::write(fixture.root.join(new_test), "#[test] fn works() {}\n").unwrap();
+    git(&fixture.root, &["add", "-N", "--", new_test]);
+    fs::write(fixture.root.join(".gitignore"), "/tests/generated.rs\n").unwrap();
+    fs::write(fixture.root.join("tests/generated.rs"), "ignored").unwrap();
+    fs::write(fixture.root.join("local notes.txt"), "unrelated").unwrap();
+    let output = run_gate(&fixture);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(fixture.temporary.path().join("nix").exists());
+}
+
+#[test]
+fn nix_gate_does_not_treat_a_failed_git_query_as_an_empty_list() {
+    let fixture = gate_fixture();
+    fs::write(fixture.root.join(".git/index"), "unreadable index data").unwrap();
+    let output = run_gate(&fixture);
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(error.contains("git ls-files failed"), "{error}");
+    assert!(!error.contains("git add -N"), "{error}");
+    assert!(!fixture.temporary.path().join("just").exists());
+    assert!(!fixture.temporary.path().join("nix").exists());
+}
+
 #[test]
 fn inherited_repository_and_config_overrides_do_not_redirect_cli_change_scope() {
     let fixture = Fixture::new();

@@ -581,6 +581,101 @@ fn baseline_f3_overflow_is_not_downgraded_by_missing_or_malformed_coverage() {
 }
 
 #[test]
+fn repository_full_plans_and_runs_the_same_gate_as_fast() {
+    let fixture = Fixture::new();
+    fs::write(
+        fixture.root.join(manifest::MANIFEST),
+        include_bytes!("../.project-checks.json"),
+    )
+    .unwrap();
+    let manifest = manifest::load(&fixture.root).unwrap();
+    let tools = fixture.temporary.path();
+    for prerequisite in ["git", "just"] {
+        script(&tools.join(prerequisite), "exit 99");
+    }
+    let description = json!({"variables":{"PATH":{"type":"exported","value":tools}}});
+    script(
+        &fixture.tools.nix,
+        &format!("printf '%s\\n' {}", quote(&description.to_string())),
+    );
+    fs::create_dir(fixture.root.join("scripts")).unwrap();
+    fs::write(
+        fixture.root.join("scripts/check"),
+        "[ \"$#\" -eq 1 ] && [ \"$1\" = fast ] || exit 99\nexit 23\n",
+    )
+    .unwrap();
+    for profile in ["fast", "full"] {
+        let plan = runner::plan(
+            &fixture.root,
+            &manifest,
+            profile,
+            false,
+            &fixture.tools,
+            &Signals::none(),
+        )
+        .unwrap();
+        assert_eq!(plan["status"], "ready", "{plan}");
+        assert_eq!(plan["checks"][1]["name"], "project-check-fast");
+        assert!(plan.get("selection_notice").is_none());
+        let run = runner::run(
+            &fixture.root,
+            &manifest,
+            profile,
+            true,
+            &fixture.tools,
+            &Signals::none(),
+            Some(&fixture.cache),
+        )
+        .unwrap();
+        assert_eq!(run["checks"][0]["status"], "passed");
+        assert_eq!(run["checks"][1]["name"], "project-check-fast");
+        assert_eq!(run["checks"][1]["status"], "failed");
+        assert_eq!(run["checks"][1]["returncode"], 23);
+        assert_eq!(run["status"], "failed");
+        assert!(run.get("selection_notice").is_none());
+    }
+}
+
+#[test]
+fn automatic_docs_do_not_hide_an_empty_manifest_selection() {
+    let fixture = Fixture::new();
+    let mut fast_only = fixture.check("fast-only", "exit 42");
+    fast_only.profiles = vec!["fast".into()];
+    let manifest = fixture.manifest(vec![fast_only]);
+    fs::write(fixture.root.join(".dependency-docs.json"), "{}").unwrap();
+    script(&fixture.tools.docs, "[ \"$1\" = --write ]");
+    let plan = runner::plan(
+        &fixture.root,
+        &manifest,
+        "full",
+        false,
+        &fixture.tools,
+        &Signals::none(),
+    )
+    .unwrap();
+    let run = runner::run(
+        &fixture.root,
+        &manifest,
+        "full",
+        true,
+        &fixture.tools,
+        &Signals::none(),
+        Some(&fixture.cache),
+    )
+    .unwrap();
+    for report in [&plan, &run] {
+        let notice = report["selection_notice"].as_str().unwrap();
+        assert!(notice.contains("No manifest checks selected"), "{notice}");
+        assert!(notice.contains("full"), "{notice}");
+        assert_eq!(report["checks"][1]["name"], "dependency-docs");
+    }
+    assert_eq!(plan["status"], "ready");
+    assert_eq!(run["status"], "passed");
+    assert_eq!(run["checks"][1]["status"], "passed");
+    assert_eq!(run["checks"][2]["status"], "not applicable");
+}
+
+#[test]
 fn run_continues_after_failures_and_blockers_and_skips_full_only_checks() {
     let fixture = Fixture::new();
     let failure = fixture.check("failure", "printf '%s\\n' 'native error'\nexit 3");

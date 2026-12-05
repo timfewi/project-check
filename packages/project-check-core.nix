@@ -10,6 +10,8 @@ pkgs.rustPlatform.buildRustPackage {
       ../Cargo.lock
       ../src
       ../tests
+      ../.project-checks.json
+      ../scripts/check
       ../scripts/check-semgrep-tests.py
       ../.semgrep/portable
       ../pyproject.toml

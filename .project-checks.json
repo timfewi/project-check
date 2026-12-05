@@ -8,6 +8,6 @@
     "requires": ["bash", "git", "just", "nix"],
     "input_paths": ["src/", "Cargo.toml", "Cargo.lock", "tests/", "scripts/", "packages/", "flake.nix", "flake.lock", "devenv.nix", "devenv.yaml", "devenv.lock", "justfile", ".project-checks.json"],
     "timeout_seconds": 1800,
-    "profiles": ["fast"]
+    "profiles": ["fast", "full"]
   }]
 }

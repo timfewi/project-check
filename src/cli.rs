@@ -119,6 +119,9 @@ fn print_plan(report: &Value) {
             }
         }
     }
+    if let Some(notice) = report["selection_notice"].as_str() {
+        println!("{notice}");
+    }
     println!(
         "project-check plan {}: {}",
         report["profile"].as_str().unwrap_or(""),

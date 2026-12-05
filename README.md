@@ -33,6 +33,10 @@ a run would, so programs resolve from the same `PATH` the checks will get.
 Its `ready` status means prerequisites are present, not that checks passed. The
 report names missing programs but omits command arguments.
 
+When `fast` or `full` selects no checks declared in the manifest, the plan and
+run report that explicitly. The baseline and automatic documentation refresh
+do not count as manifest checks. This notice does not change the exit status.
+
 `project-check fast --plan --changed` adds advisory relevance from Git's tracked
 and untracked paths. A check with `input_paths` is marked affected when a changed
 path matches; an unmapped check is `unknown`. The baseline is always required,
@@ -442,9 +446,26 @@ and measured separately with identical coverage and cache states.
 
 ## Checks and local development
 
+For quick Rust feedback in this checkout, run **`just rust`**. It starts the
+pinned flake devShell once and runs rustfmt, Clippy on all targets with warnings
+denied, and the native unit and integration tests. Cargo reads the working tree,
+including new tests before `git add`, and reuses its incremental debug builds in
+`target/` by default. It does not build the `project-check` Nix package.
+
+To run just one step, use `nix develop --no-write-lock-file -c just test`
+(or `lint` or `rust-fmt-check` instead of `test`). In an open devShell, use
+`just test`, `just lint` or `just rust-fmt-check` directly; `just fmt-check`
+also checks non-Rust formatting.
+
+**Before release and in CI, run `just fast`.** The local Rust checks do not run
+the Semgrep baseline, check the justfile or Nix formatting, evaluate the flake
+for all supported systems, or verify the packaged Rust build and rule helper.
+In this repository `full` selects the same declared gate as `fast`.
+
 - `project-check fast` runs the installed baseline and the declared fast gate.
-- `bash scripts/check fast` runs Nix formatting checks, all-system no-build flake
-  evaluation and the native Rust gate without invoking the baseline itself.
+- `bash scripts/check fast` checks justfile and Nix formatting, evaluates the
+  flake for all supported systems without building them, and runs the native
+  Rust gate without invoking the baseline itself.
 - `nix build .#checks.x86_64-linux.rust-tests` builds both binaries and runs
   rustfmt, Clippy with denied warnings, Rust unit/integration tests and Ruff for
   the remaining portable-rule replay helper. It does not build Semgrep.
@@ -453,9 +474,14 @@ and measured separately with identical coverage and cache states.
 - `nix build .#checks.x86_64-linux.quality-rules` replays the unchanged portable
   rules against their fixtures with real Semgrep (opt-in).
 
-The gate uses Git-backed Nix sources so ignored build output and caches never
-enter the source snapshot. Add new source files to Git (intent-to-add is enough)
-before running the Nix gate; commits and publication are separate operations.
+The repository gate uses a Git-backed flake. Before checking, `scripts/check`
+rejects non-ignored untracked inputs under `src/`, `tests/`, `.semgrep/portable/`,
+and Nix files under `packages/`. It also checks the root Cargo, flake and devenv
+manifests and locks, `.project-checks.json`, `justfile`, `pyproject.toml`,
+`scripts/check` and `scripts/check-semgrep-tests.py`. This includes test fixtures,
+not just `*.rs`. Other local files and ignored build outputs do not block it.
+For a new input you intend to keep, `git add -N -- <path>` makes the working-tree
+file visible to Nix without staging its contents. The gate never does this for you.
 
 ### Developer environment and recipes
 

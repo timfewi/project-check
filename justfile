@@ -8,6 +8,10 @@ alias check := fast
 fast:
     nix run --no-write-lock-file .#project-check -- fast
 
+# Check working-tree Rust in one pinned shell, without packaging the runner.
+rust:
+    nix develop --no-write-lock-file -c just rust-fmt-check lint test
+
 # Inspect the fast plan without running checks.
 plan:
     nix run --no-write-lock-file .#project-check -- fast --plan
@@ -22,11 +26,14 @@ fmt:
     ruff format --no-cache scripts/check-semgrep-tests.py
     just --fmt
 
+# Check Rust formatting only.
+rust-fmt-check:
+    cargo fmt --all -- --check
+
 # Check formatting without changing source files.
-fmt-check:
+fmt-check: rust-fmt-check
     #!/usr/bin/env bash
     set -euo pipefail
-    cargo fmt --all -- --check
     mapfile -d '' -t nix_files < <(git ls-files --cached --others --exclude-standard -z -- '*.nix')
     nix fmt --no-write-lock-file -- --check "${nix_files[@]}"
     ruff format --check --no-cache scripts/check-semgrep-tests.py
