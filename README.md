@@ -15,6 +15,6 @@ project-check fast          # Run the checks and see what passed or failed.
 Already have Nix with flakes enabled, but not the runner? Use
 `nix run github:timfewi/project-check -- fast --plan`.
 
-- [Guide](guide.md) — set up your first check and use it in CI.
-- [Contract](contract.md) — configuration, flags, and exit codes.
-- [Architecture](architecture.md) — how the runner and its companion fit together.
+- [Guide](./docs/guide.md) — set up your first check and use it in CI.
+- [Contract](./docs/contract.md) — configuration, flags, and exit codes.
+- [Architecture](./docs/architecture.md) — how the runner and its companion fit together.
