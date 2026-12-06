@@ -1,9 +1,9 @@
 use crate::environment::{self, Loaded};
 use crate::manifest::{Check, Manifest, WarningPolicy};
-use crate::process::{CaptureFailure, Signals, capture};
+use crate::process::{CaptureFailure, CaptureMode, Signals, capture};
 use crate::{
-    Error, MAX_OUTPUT_BYTES, MAX_REPORT_BYTES, MAX_SCANNER_REPORT_BYTES, Result, diagnostics, git,
-    util,
+    Error, MAX_OUTPUT_BYTES, MAX_REPORT_BYTES, MAX_SCANNER_REPORT_BYTES, Result, diagnostics, docs,
+    git, util,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -191,12 +191,17 @@ pub fn run_check(
             .env("SEMGREP_SEND_METRICS", "off");
     }
     let started = Instant::now();
+    let mode = if Path::new(&check.argv[0]) == tools.docs {
+        CaptureMode::MergedWithGrace
+    } else {
+        CaptureMode::Merged
+    };
     let captured = match capture(
         &mut command,
         Duration::from_secs_f64(check.timeout_seconds),
         MAX_OUTPUT_BYTES,
         signals,
-        true,
+        mode,
     ) {
         Ok(captured) => captured,
         Err(error) => {
@@ -421,7 +426,12 @@ pub fn documentation_checks(
     tools: &Tools,
 ) -> Vec<Check> {
     let mut checks = manifest.checks.clone();
-    if !matches!(profile, "fast" | "full") || !root.join(".dependency-docs.json").exists() {
+    if !matches!(profile, "fast" | "full")
+        || matches!(
+            fs::symlink_metadata(root.join(docs::MANIFEST)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound
+        )
+    {
         return checks;
     }
     let mut name = "dependency-docs".to_owned();
@@ -437,7 +447,7 @@ pub fn documentation_checks(
             requires: vec![],
             timeout_seconds: 120.0,
             profiles: vec!["fast".into(), "full".into()],
-            input_paths: Some(vec![]),
+            input_paths: None,
             expected_warnings: vec![],
             warnings: WarningPolicy::Fail,
         },

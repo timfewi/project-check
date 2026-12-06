@@ -2,7 +2,7 @@ use crate::{Error, Result};
 use nix::errno::Errno;
 use nix::fcntl::{FcntlArg, OFlag, fcntl};
 use nix::poll::{PollFd, PollFlags, poll};
-use nix::sys::signal::{Signal, killpg};
+use nix::sys::signal::{Signal, kill, killpg};
 use nix::sys::wait::{Id, WaitPidFlag, WaitStatus, waitid};
 use nix::unistd::{Pid, pipe2};
 use signal_hook::consts::{SIGINT, SIGTERM};
@@ -57,6 +57,13 @@ pub struct Captured {
     pub failure: Option<CaptureFailure>,
 }
 
+#[derive(Clone, Copy)]
+pub enum CaptureMode {
+    Split,
+    Merged,
+    MergedWithGrace,
+}
+
 struct OwnedChild {
     child: Child,
     cleaned: bool,
@@ -74,6 +81,22 @@ impl OwnedChild {
             Err(Errno::EINTR) => Ok(false),
             Err(error) => Err(error.into()),
         }
+    }
+    fn allow_shutdown(&self) -> io::Result<()> {
+        match kill(Pid::from_raw(self.child.id() as i32), Signal::SIGTERM) {
+            Ok(()) => (),
+            Err(Errno::ESRCH) => return Ok(()),
+            Err(error) => return Err(error.into()),
+        }
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while !self.finished()? {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            std::thread::sleep(remaining.min(Duration::from_millis(10)));
+        }
+        Ok(())
     }
     fn stop(&mut self) -> io::Result<i32> {
         if self.cleaned {
@@ -128,19 +151,21 @@ fn spawn(command: &mut Command) -> io::Result<Child> {
 
 /// Capture at most `limit` combined bytes. With merging enabled, both streams
 /// share one kernel pipe, preserving write order rather than racing reader threads.
+/// Grace lets a cooperating child clean up its own process groups before the
+/// runner kills and reaps its group.
 pub fn capture(
     command: &mut Command,
     timeout: Duration,
     limit: usize,
     signals: &Signals,
-    merge_stderr: bool,
+    mode: CaptureMode,
 ) -> io::Result<Captured> {
     let (mut output, writer) = read_pipe()?;
     command
         .stdin(Stdio::null())
         .stdout(Stdio::from(writer.try_clone()?))
         .process_group(0);
-    let (mut errors, error_writer) = if merge_stderr {
+    let (mut errors, error_writer) = if !matches!(mode, CaptureMode::Split) {
         command.stderr(Stdio::from(writer));
         (None, None)
     } else {
@@ -251,6 +276,9 @@ pub fn capture(
         }
     }
     if !child.cleaned {
+        if matches!(mode, CaptureMode::MergedWithGrace) {
+            child.allow_shutdown()?;
+        }
         captured.returncode = Some(child.stop()?);
     }
     Ok(captured)

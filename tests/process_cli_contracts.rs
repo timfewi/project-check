@@ -3,12 +3,12 @@
 use nix::sys::signal::{Signal, kill, killpg};
 use nix::unistd::Pid;
 use project_check::MAX_OUTPUT_BYTES;
-use project_check::process::{CaptureFailure, Signals, capture};
+use project_check::process::{CaptureFailure, CaptureMode, Signals, capture};
 use serde_json::{Value, json};
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::os::unix::ffi::OsStringExt;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -52,7 +52,7 @@ fn capture_waits_briefly_for_a_program_still_open_for_writing() {
         Duration::from_secs(5),
         64,
         &Signals::none(),
-        true,
+        CaptureMode::Merged,
     )
     .unwrap();
     release.join().unwrap();
@@ -66,7 +66,7 @@ fn capture_waits_briefly_for_a_program_still_open_for_writing() {
         Duration::from_secs(5),
         64,
         &Signals::none(),
-        true,
+        CaptureMode::Merged,
     )
     .unwrap_err();
     assert_eq!(
@@ -88,7 +88,7 @@ fn capture_preserves_exact_boundary_and_fails_on_one_extra_byte() {
             Duration::from_secs(5),
             MAX_OUTPUT_BYTES,
             &Signals::none(),
-            true,
+            CaptureMode::Merged,
         )
         .unwrap();
         assert_eq!(result.output.len(), MAX_OUTPUT_BYTES);
@@ -105,7 +105,7 @@ fn closed_output_and_inherited_pipes_remain_bounded() {
             Duration::from_millis(150),
             1024,
             &Signals::none(),
-            true,
+            CaptureMode::Merged,
         )
         .unwrap();
         assert!(started.elapsed() < Duration::from_secs(2));
@@ -125,7 +125,7 @@ fn merged_output_order_split_streams_and_total_limit() {
         Duration::from_secs(2),
         1024,
         &Signals::none(),
-        true,
+        CaptureMode::Merged,
     )
     .unwrap();
     assert_eq!(result.output, b"firstsecondthird");
@@ -134,7 +134,7 @@ fn merged_output_order_split_streams_and_total_limit() {
         Duration::from_secs(2),
         8,
         &Signals::none(),
-        false,
+        CaptureMode::Split,
     )
     .unwrap();
     assert_eq!(result.failure, Some(CaptureFailure::OutputLimit));
@@ -295,6 +295,38 @@ fn documentation_companion_is_native_and_plan_never_writes() {
     assert_eq!(report["checks"][1]["status"], "passed");
 }
 
+#[test]
+fn dangling_docs_manifest_fails_the_automatic_documentation_check() {
+    let package = Package::new();
+    package.manifest(":");
+    symlink(
+        "missing.json",
+        package.project.join(".dependency-docs.json"),
+    )
+    .unwrap();
+    let (code, report) = package.report(&["fast", "--json"]);
+    assert_eq!(code, 1, "{report}");
+    let docs = &report["checks"][1];
+    assert_eq!(docs["name"], "dependency-docs");
+    assert_eq!(docs["status"], "failed");
+    assert!(docs["diagnostics"].as_str().unwrap().contains("symlinks"));
+    assert_eq!(report["checks"][2]["status"], "passed");
+}
+
+#[test]
+fn expected_warning_line_endings_match_the_emitted_line() {
+    let package = Package::new();
+    package.manifest("printf 'warning: fixture\\r\\n'");
+    let path = package.project.join(".project-checks.json");
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    manifest["checks"][0]["expected_warnings"] =
+        json!([{"message":"warning: fixture\r\n","reason":"intentional","max_count":1}]);
+    fs::write(path, manifest.to_string()).unwrap();
+    let (code, report) = package.report(&["fast", "--json"]);
+    assert_eq!(code, 0, "{report}");
+    assert_eq!(report["checks"][1]["expected_warnings"][0]["count"], 1);
+}
+
 struct Running {
     child: Child,
     lines: Receiver<String>,
@@ -395,6 +427,44 @@ fn sigint_and_sigterm_clean_up_the_owned_check_group() {
 }
 
 #[test]
+fn interrupting_automatic_docs_cleans_up_its_separate_evaluation_group() {
+    let package = Package::new();
+    package.manifest(":");
+    fs::write(
+        package.project.join(".dependency-docs.json"),
+        json!({
+            "version": 1,
+            "sources": {"pins": {"kind": "nix", "attribute": "example"}},
+            "templates": [{"source": "template.md.in", "target": "generated.md"}],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(package.project.join("template.md.in"), "{{pins | json}}").unwrap();
+    let bin = package.root.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    script(
+        &bin.join("nix"),
+        "[ \"$*\" = 'eval --offline --no-write-lock-file --json path:.#example' ] || exit 4; printf '%s' \"$$\" > child.pid; exec sleep 30",
+    );
+    let mut command = package.command(&["fast", "--json"]);
+    let path = std::env::var_os("PATH").unwrap();
+    command.env(
+        "PATH",
+        std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&path))).unwrap(),
+    );
+    let mut running_cli = Running::spawn(command);
+    let marker = package.project.join("child.pid");
+    wait_path(&marker);
+    let pid = fs::read_to_string(marker).unwrap().parse().unwrap();
+    running_cli.known_child = Some(pid);
+    assert_eq!(running_cli.signal_and_wait(Signal::SIGTERM), 143);
+    assert!(!running(pid), "documentation evaluation survived signal");
+    running_cli.known_child = None;
+    assert!(!package.project.join("generated.md").exists());
+}
+
+#[test]
 fn watch_starts_blocked_recovers_and_batches_edits_during_a_run() {
     let package = Package::new();
     fs::write(package.project.join(".project-checks.json"), "incomplete").unwrap();
@@ -429,6 +499,32 @@ fn watch_starts_blocked_recovers_and_batches_edits_during_a_run() {
         fs::read_to_string(package.project.join("count")).unwrap(),
         "xxx"
     );
+    assert_eq!(running_cli.signal_and_wait(Signal::SIGINT), 130);
+}
+
+#[test]
+fn changing_watch_ignore_runs_once_and_applies_the_new_filter() {
+    let package = Package::new();
+    package.manifest(":");
+    let generated = package.project.join("generated");
+    fs::write(&generated, "before").unwrap();
+    let mut running_cli = Running::spawn(package.command(&["watch", "--json"]));
+    assert_eq!(running_cli.report()["status"], "passed");
+    let path = package.project.join(".project-checks.json");
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    manifest["watch_ignore"] = json!(["generated"]);
+    fs::write(path, manifest.to_string()).unwrap();
+    assert_eq!(running_cli.report()["status"], "passed");
+    fs::write(&generated, "after").unwrap();
+    assert!(
+        running_cli
+            .lines
+            .recv_timeout(Duration::from_secs(1))
+            .is_err(),
+        "filter changes and writes to newly ignored files must not retrigger checks"
+    );
+    fs::write(package.project.join("source"), "changed").unwrap();
+    assert_eq!(running_cli.report()["status"], "passed");
     assert_eq!(running_cli.signal_and_wait(Signal::SIGINT), 130);
 }
 
@@ -523,7 +619,7 @@ fn assert_renderer_depth_rejected(
             Duration::from_secs(5),
             64 * 1024,
             &Signals::none(),
-            true,
+            CaptureMode::Merged,
         )
         .unwrap();
         let diagnostics = String::from_utf8_lossy(&result.output);

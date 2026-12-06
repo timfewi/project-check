@@ -7,7 +7,7 @@
 //! shell: `shellHook` and shell functions are not executed.
 
 use crate::manifest::EnvironmentSpec;
-use crate::process::{CaptureFailure, Signals, capture};
+use crate::process::{CaptureFailure, CaptureMode, Signals, capture};
 use crate::{Error, MAX_OUTPUT_BYTES, Result, util};
 use serde_json::{Value, json};
 use std::env;
@@ -167,7 +167,7 @@ pub fn load(
         Duration::from_secs_f64(spec.timeout_seconds),
         MAX_OUTPUT_BYTES,
         signals,
-        false,
+        CaptureMode::Split,
     ) {
         Ok(captured) => captured,
         Err(error) => {

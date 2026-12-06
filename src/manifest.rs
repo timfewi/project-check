@@ -212,11 +212,7 @@ fn bounded_line(value: Option<&Value>) -> Option<&str> {
     let line = text
         .strip_suffix("\r\n")
         .unwrap_or_else(|| text.strip_suffix(line_break).unwrap_or(text));
-    if line.contains(line_break) {
-        None
-    } else {
-        Some(text)
-    }
+    (!line.contains(line_break)).then_some(line)
 }
 
 fn expected_warnings(value: Option<&Value>, name: &str) -> Result<Vec<ExpectedWarning>> {

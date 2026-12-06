@@ -1,5 +1,5 @@
 //! Source-backed dependency documentation. Python source is parsed, never executed.
-use crate::process::{CaptureFailure, Signals, capture};
+use crate::process::{CaptureFailure, CaptureMode, Signals, capture};
 use crate::{Error, Result, util};
 use regex::Regex;
 use serde_json::Value as Json;
@@ -17,7 +17,7 @@ mod toml_guard;
 #[path = "unicode_printable.rs"]
 mod unicode_printable;
 
-const MANIFEST: &str = ".dependency-docs.json";
+pub(crate) const MANIFEST: &str = ".dependency-docs.json";
 const LIMIT: usize = 1_000_000;
 static PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\{\{\s*([\w.-]+)(?:\s*\|\s*(json|table))?\s*\}\}")
@@ -240,7 +240,7 @@ fn nix_source_program(
         Duration::from_secs(60),
         LIMIT + 8192,
         signals,
-        false,
+        CaptureMode::Split,
     )
     .map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {

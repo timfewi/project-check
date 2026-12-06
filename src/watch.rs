@@ -112,6 +112,23 @@ fn snapshot_filtered(
     Ok(result)
 }
 
+/// Switch to the new filter without consuming a concurrent manifest edit.
+fn rebase_snapshot(
+    root: &Path,
+    previous: &mut Snapshot,
+    filters: &[regex::Regex],
+    signals: &Signals,
+) -> Result<()> {
+    let mut snapshot = snapshot_filtered(root, filters, signals)?;
+    let manifest = Path::new(MANIFEST);
+    snapshot.remove(manifest);
+    if let Some((path, stamp)) = previous.remove_entry(manifest) {
+        snapshot.insert(path, stamp);
+    }
+    *previous = snapshot;
+    Ok(())
+}
+
 pub fn watch(root: &Path, json_output: bool, tools: &Tools, signals: &Signals) -> Result<()> {
     let mut document = match manifest::load(root) {
         Ok(document) => document,
@@ -141,19 +158,34 @@ pub fn watch(root: &Path, json_output: bool, tools: &Tools, signals: &Signals) -
             previous = current;
             changed_at = Some(Instant::now());
         }
-        if changed_at.is_some_and(|time| time.elapsed() >= Duration::from_millis(500)) {
-            changed_at = None;
-            match manifest::load(root).and_then(|loaded| {
-                compile_patterns(&loaded.watch_ignore, signals).map(|filters| (loaded, filters))
-            }) {
-                Ok((loaded, compiled)) => {
-                    document = loaded;
-                    filters = compiled;
-                    runner::run(root, &document, "fast", json_output, tools, signals, None)?;
-                }
-                Err(error) => crate::cli::report_blocked(&error, json_output),
-            }
+        if !changed_at.is_some_and(|time| time.elapsed() >= Duration::from_millis(500)) {
+            continue;
         }
+        let (loaded, compiled) = match manifest::load(root).and_then(|loaded| {
+            compile_patterns(&loaded.watch_ignore, signals).map(|filters| (loaded, filters))
+        }) {
+            Ok(result) => result,
+            Err(error) if error.interrupted.is_some() => return Err(error),
+            Err(error) => {
+                changed_at = None;
+                crate::cli::report_blocked(&error, json_output);
+                continue;
+            }
+        };
+        if loaded.watch_ignore != document.watch_ignore
+            && let Err(error) = rebase_snapshot(root, &mut previous, &compiled, signals)
+        {
+            if error.interrupted.is_some() {
+                return Err(error);
+            }
+            crate::cli::report_blocked(&error, json_output);
+            changed_at = Some(Instant::now());
+            continue;
+        }
+        document = loaded;
+        filters = compiled;
+        changed_at = None;
+        runner::run(root, &document, "fast", json_output, tools, signals, None)?;
     }
 }
 

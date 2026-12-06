@@ -527,6 +527,47 @@ fn changed_plan_limits_examples_but_counts_all_matches() {
 }
 
 #[test]
+fn changed_documentation_source_is_not_reported_as_unaffected() {
+    let fixture = Fixture::new();
+    let root = &fixture.root;
+    fs::write(
+        root.join(".dependency-docs.json"),
+        json!({
+            "version": 1,
+            "sources": {"package": {"kind": "json", "path": "package.json"}},
+            "templates": [{"source": "VERSION.md.in", "target": "VERSION.md"}],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(root.join("package.json"), r#"{"version":"1"}"#).unwrap();
+    fs::write(root.join("VERSION.md.in"), "{{package.version}}").unwrap();
+    git(root, &["add", "."]);
+    commit(root, "docs fixture");
+    fs::write(root.join("package.json"), r#"{"version":"2.0"}"#).unwrap();
+    let manifest = Manifest {
+        version: 2,
+        checks: vec![fixture.check("other", Some(&["other/"]))],
+        watch_ignore: vec![],
+        environment: None,
+    };
+    let report = runner::plan(
+        root,
+        &manifest,
+        "fast",
+        true,
+        &fixture.tools(),
+        &Signals::none(),
+    )
+    .unwrap();
+    assert_eq!(report["change_scope"]["examples"], json!(["package.json"]));
+    assert_eq!(report["checks"][1]["name"], "dependency-docs");
+    assert_eq!(report["checks"][1]["relevance"], "unknown");
+    assert_eq!(report["checks"][2]["relevance"], "unaffected");
+    assert!(!root.join("VERSION.md").exists());
+}
+
+#[test]
 fn change_inspection_outside_a_repository_is_an_error_not_an_empty_change_list() {
     let temporary = tempfile::tempdir().unwrap();
     let error = git::changed_paths(temporary.path(), &Signals::none()).unwrap_err();

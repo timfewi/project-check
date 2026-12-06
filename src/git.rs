@@ -1,5 +1,5 @@
 use crate::manifest::{Check, MANIFEST};
-use crate::process::{Signals, capture};
+use crate::process::{CaptureMode, Signals, capture};
 use crate::{Error, MAX_OUTPUT_BYTES, Result};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -33,7 +33,7 @@ fn output(
         Duration::from_secs(15),
         MAX_OUTPUT_BYTES,
         signals,
-        false,
+        CaptureMode::Split,
     )
     .map_err(|_| Error::new("cannot inspect Git changes"))?;
     if let Some(crate::process::CaptureFailure::Interrupted(signal)) = captured.failure {

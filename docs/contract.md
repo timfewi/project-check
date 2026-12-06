@@ -12,9 +12,10 @@ Run commands from the project root. See the [guide](guide.md) for examples.
 - `--plan` checks prerequisites, not results. It may evaluate the declared
   devShell, but runs no checks and does not render docs. `ready` is not `passed`.
 - `--plan --changed` adds Git relevance for tracked and untracked, non-ignored
-  paths. A check without `input_paths` is `unknown`. Changes to the manifest,
-  `flake.nix`, or `flake.lock` mark all checks affected. The baseline is always
-  required; relevance never skips checks.
+  paths. A check without `input_paths` is `unknown`, including the automatic
+  documentation check. Changes to `.project-checks.json`, `flake.nix`, or
+  `flake.lock` mark all checks affected. The baseline is always required;
+  relevance never skips checks.
 - `--json` emits a version 1 runner report (one JSON object per report in watch).
   A passing run or ready plan exits `0`; failure or a blocker exits `1`.
   Failure takes precedence over a blocker. CLI usage errors exit `2`.
@@ -43,7 +44,8 @@ rejects unknown fields. Upgrade old runners before relying on newer fields.
 warnings). A check's policy overrides the manifest default, which is `fail` in
 v1 and `report` in v2/v3. A check with `expected_warnings` implies `fail` and
 cannot use `report`. Each exception has an exact `message` line, a `reason`, and
-a `max_count`. No warning exception can turn a nonzero command exit into a pass.
+a `max_count`. A single trailing line ending is ignored. No warning exception
+can turn a nonzero command exit into a pass.
 
 ## `.dependency-docs.json`
 
