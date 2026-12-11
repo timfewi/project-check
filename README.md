@@ -10,6 +10,7 @@ From the root of a project with a `.project-checks.json`:
 ```sh
 project-check fast --plan   # See what would run and which tools are missing.
 project-check fast          # Run the checks and see what passed or failed.
+project-check fast --summary # Give an agent compact JSON with failure excerpts.
 ```
 
 Already have Nix with flakes enabled, but not the runner? Use

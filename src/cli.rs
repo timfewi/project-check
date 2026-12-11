@@ -1,11 +1,22 @@
 use crate::manifest::{self, Manifest};
 use crate::process::Signals;
+use crate::report::{self, Output};
 use crate::runner::{self, Tools};
 use crate::{Error, Result, watch};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::io::{self, Write};
 
-const HELP: &str = "Usage: project-check [--plan] [--changed] [--write] [--json] {baseline,fast,full,watch,migrate}\n\nExplicit, bounded, argv-only project checks; never invoked by discovery.\n\n  --plan       inspect prerequisites without running checks\n  --changed    annotate a plan with advisory Git change relevance\n  --write      with migrate: upgrade the manifest instead of previewing\n  --json       emit JSON (JSON lines in watch mode)\n  -h, --help   show this help message\n";
+const HELP: &str = "Usage: project-check [--plan] [--changed] [--write] [--json] [--summary] {baseline,fast,full,watch,migrate}
+
+Explicit, bounded, argv-only project checks; never invoked by discovery.
+
+  --plan       inspect prerequisites without running checks
+  --changed    annotate a plan with advisory Git change relevance
+  --write      with migrate: upgrade the manifest instead of previewing
+  --json       emit JSON (JSON lines in watch mode)
+  --summary    compact JSON for runs and watch, with bounded failure excerpts
+  -h, --help   show this help message
+";
 
 #[derive(Debug)]
 struct Arguments {
@@ -13,7 +24,7 @@ struct Arguments {
     plan: bool,
     changed: bool,
     write: bool,
-    json: bool,
+    output: Output,
 }
 fn parse(args: impl Iterator<Item = String>) -> std::result::Result<Option<Arguments>, String> {
     let mut arguments = Arguments {
@@ -21,7 +32,7 @@ fn parse(args: impl Iterator<Item = String>) -> std::result::Result<Option<Argum
         plan: false,
         changed: false,
         write: false,
-        json: false,
+        output: Output::Text,
     };
     let mut positional = false;
     for argument in args {
@@ -30,7 +41,12 @@ fn parse(args: impl Iterator<Item = String>) -> std::result::Result<Option<Argum
             "--plan" if !positional => arguments.plan = true,
             "--changed" if !positional => arguments.changed = true,
             "--write" if !positional => arguments.write = true,
-            "--json" if !positional => arguments.json = true,
+            "--json" if !positional => {
+                if arguments.output == Output::Text {
+                    arguments.output = Output::Json;
+                }
+            }
+            "--summary" if !positional => arguments.output = Output::Summary,
             "--" if !positional => positional = true,
             "baseline" | "fast" | "full" | "watch" | "migrate" if arguments.profile.is_empty() => {
                 arguments.profile = argument
@@ -50,15 +66,16 @@ fn parse(args: impl Iterator<Item = String>) -> std::result::Result<Option<Argum
     if arguments.write && arguments.profile != "migrate" {
         return Err("--write requires migrate".into());
     }
+    if arguments.output == Output::Summary && (arguments.plan || arguments.profile == "migrate") {
+        return Err("--summary requires a run or watch".into());
+    }
     Ok(Some(arguments))
 }
 
-pub fn report_blocked(error: &Error, json_output: bool) {
-    if json_output {
-        println!(
-            "{}",
-            json!({"version":1,"status":"blocked","diagnostics":error.to_string(),"checks":[]})
-        );
+pub fn report_blocked(error: &Error, output: Output) {
+    if output != Output::Text {
+        let report = report::blocked(error, output);
+        println!("{report}");
     } else {
         eprintln!("project-check: blocked: {error}");
     }
@@ -133,14 +150,14 @@ fn execute(arguments: &Arguments, signals: &Signals) -> Result<i32> {
     let root = std::env::current_dir()?.canonicalize()?;
     let tools = Tools::load()?;
     if arguments.profile == "watch" {
-        watch::watch(&root, arguments.json, &tools, signals)?;
+        watch::watch(&root, arguments.output, &tools, signals)?;
         return Ok(0);
     }
     if arguments.profile == "migrate" {
         signals.check()?;
         let report = manifest::migrate(&root, arguments.write)?;
         signals.check()?;
-        if arguments.json {
+        if arguments.output == Output::Json {
             println!("{report}");
         } else if report["status"] == "outdated" {
             println!(
@@ -174,7 +191,7 @@ fn execute(arguments: &Arguments, signals: &Signals) -> Result<i32> {
             signals,
         )?;
         signals.check()?;
-        if arguments.json {
+        if arguments.output == Output::Json {
             println!("{report}");
         } else {
             print_plan(&report);
@@ -185,7 +202,7 @@ fn execute(arguments: &Arguments, signals: &Signals) -> Result<i32> {
             &root,
             &manifest,
             &arguments.profile,
-            arguments.json,
+            arguments.output,
             &tools,
             signals,
             None,
@@ -209,14 +226,14 @@ pub fn main(args: impl Iterator<Item = String>) -> i32 {
     let signals = match Signals::install() {
         Ok(signals) => signals,
         Err(error) => {
-            report_blocked(&Error::from(error), arguments.json);
+            report_blocked(&Error::from(error), arguments.output);
             return 1;
         }
     };
-    finish(execute(&arguments, &signals), &signals, arguments.json)
+    finish(execute(&arguments, &signals), &signals, arguments.output)
 }
 
-fn finish(outcome: Result<i32>, signals: &Signals, json_output: bool) -> i32 {
+fn finish(outcome: Result<i32>, signals: &Signals, output: Output) -> i32 {
     if let Some(signal) = signals.received() {
         return 128 + signal;
     }
@@ -225,7 +242,7 @@ fn finish(outcome: Result<i32>, signals: &Signals, json_output: bool) -> i32 {
         Err(error) => match error.interrupted {
             Some(signal) => 128 + signal,
             None => {
-                report_blocked(&error, json_output);
+                report_blocked(&error, output);
                 1
             }
         },
@@ -239,9 +256,9 @@ mod tests {
     fn pending_signal_overrules_success_or_error_without_an_active_child() {
         for signal in [2, 15] {
             let signals = Signals::pending(signal);
-            assert_eq!(finish(Ok(0), &signals, true), 128 + signal);
+            assert_eq!(finish(Ok(0), &signals, Output::Json), 128 + signal);
             assert_eq!(
-                finish(Err(Error::new("late error")), &signals, true),
+                finish(Err(Error::new("late error")), &signals, Output::Json),
                 128 + signal
             );
         }

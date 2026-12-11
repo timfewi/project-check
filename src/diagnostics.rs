@@ -57,51 +57,72 @@ pub fn lines(text: &str) -> impl Iterator<Item = &str> {
 }
 
 pub fn apply(check: &Check, output: &str, toolchain_hint: &str, result: &mut Value) {
-    let mut warnings = BTreeMap::<&str, usize>::new();
+    // Only declared exceptions require per-line state (at most 32 entries).
+    let mut expected: BTreeMap<_, _> = check
+        .expected_warnings
+        .iter()
+        .map(|entry| (entry.message.as_str(), 0_usize))
+        .collect();
+    let mut total = 0;
+    let mut unexpected = false;
     for line in lines(output) {
         if is_warning(line) && !NIX_NOTICE.is_match(line) {
-            *warnings.entry(line).or_default() += 1;
+            total += 1;
+            if let Some(count) = expected.get_mut(line) {
+                *count += 1;
+            } else {
+                unexpected = true;
+            }
         }
     }
-    let mut allowed = BTreeMap::<&str, usize>::new();
+    if total > 0 {
+        result["warning_count"] = json!(total);
+    }
     let mut extra = String::new();
-    if !check.expected_warnings.is_empty() {
-        let entries: Vec<Value> = check.expected_warnings.iter().map(|expected| {
-            let count = warnings.get(expected.message.as_str()).copied().unwrap_or(0);
-            allowed.insert(&expected.message, expected.max_count);
-            extra.push_str(&format!("\nExpected diagnostic ({count}/{} occurrences): {}\n", expected.max_count, expected.reason));
-            if count > expected.max_count { extra.push_str("Expected diagnostic occurrence limit exceeded.\n"); }
-            json!({"message":expected.message,"reason":expected.reason,"max_count":expected.max_count,"count":count})
-        }).collect();
-        result["expected_warnings"] = json!(entries);
+    if !expected.is_empty() {
+        let mut entries = Vec::with_capacity(expected.len());
+        for entry in &check.expected_warnings {
+            let count = expected[entry.message.as_str()];
+            extra.push_str(&format!(
+                "\nExpected diagnostic ({count}/{} occurrences): {}\n",
+                entry.max_count, entry.reason
+            ));
+            if count > entry.max_count {
+                unexpected = true;
+                extra.push_str("Expected diagnostic occurrence limit exceeded.\n");
+            }
+            entries.push(json!({"message":entry.message,"reason":entry.reason,"max_count":entry.max_count,"count":count}));
+        }
+        result["expected_warnings"] = Value::Array(entries);
     }
     let returncode = result["returncode"].as_i64();
     if result["output_truncated"] == true || result["timed_out"] == true {
         result["status"] = json!("failed");
     } else if matches!(returncode, Some(126 | 127)) {
+        result["reason"] = json!("command_unavailable");
         result["status"] = json!("blocked");
         extra.push_str(&format!(
             "\nCommand unavailable (exit {}).\n{toolchain_hint}\n",
             returncode.unwrap_or(127),
         ));
     } else if result["status"] == "failed" && is_resource_exhausted(output) {
+        result["reason"] = json!("resource_exhausted");
         result["status"] = json!("blocked");
         result["resource_exhausted"] = json!(true);
         extra.push_str(&format!("\n{RESOURCE_HINT}\n"));
     } else if result["status"] == "failed" && is_environment_failure(output) {
+        result["reason"] = json!("toolchain");
         result["status"] = json!("blocked");
     } else if result["status"] == "passed" {
         if check.warnings == WarningPolicy::Report {
-            if !warnings.is_empty() {
+            if total > 0 {
                 extra.push_str(&format!(
                     "\n{} warning lines reported; this check declares warnings: report.\n",
-                    warnings.values().sum::<usize>()
+                    total
                 ));
             }
-        } else if warnings
-            .iter()
-            .any(|(line, count)| *count > allowed.get(line).copied().unwrap_or(0))
-        {
+        } else if unexpected {
+            result["reason"] = json!("warning_policy");
             result["status"] = json!("failed");
             extra.push_str("\nWarnings make this required check unsuccessful. Fix them, declare an exact expected_warnings entry, or set \"warnings\": \"report\" when the tool enforces its own warning policy.\n");
         }
@@ -109,8 +130,12 @@ pub fn apply(check: &Check, output: &str, toolchain_hint: &str, result: &mut Val
     if result["status"] == "failed"
         && let Some(code) = returncode.filter(|code| *code != 0)
     {
+        if result.get("reason").is_none() {
+            result["reason"] = json!("exit_status");
+        }
         extra.push_str(&format!("\nCommand exited with status {code}.\n"));
     }
-    let existing = result["diagnostics"].as_str().unwrap_or("");
-    result["diagnostics"] = json!(format!("{existing}{extra}"));
+    if let Value::String(existing) = &mut result["diagnostics"] {
+        existing.push_str(&extra);
+    }
 }

@@ -7,6 +7,7 @@ pub mod environment;
 pub mod git;
 pub mod manifest;
 pub mod process;
+pub mod report;
 pub mod runner;
 pub mod util;
 pub mod watch;

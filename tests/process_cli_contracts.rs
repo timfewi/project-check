@@ -222,6 +222,8 @@ fn native_cli_plan_run_profiles_json_and_usage_contract() {
         vec![],
         vec!["watch", "--plan"],
         vec!["migrate", "--plan"],
+        vec!["fast", "--plan", "--summary"],
+        vec!["migrate", "--summary"],
         vec!["fast", "--changed"],
         vec!["fast", "--write"],
     ] {
@@ -547,6 +549,7 @@ fn timeout_warning_evidence_is_retained_and_later_checks_still_run() {
     assert_eq!(code, 1);
     assert_eq!(report["checks"][1]["status"], "failed");
     assert_eq!(report["checks"][1]["timed_out"], true);
+    assert_eq!(report["checks"][1]["reason"], "timeout");
     assert!(report["checks"][1]["returncode"].is_null());
     assert_eq!(report["checks"][1]["expected_warnings"][0]["count"], 1);
     assert_eq!(report["checks"][2]["status"], "passed");
@@ -659,4 +662,83 @@ fn renderer_bounds_combined_toml_dotted_keys_and_inline_tables_before_values() {
         " }".repeat(79)
     );
     assert_renderer_depth_rejected("toml", "source.toml", "leaf = 1\n", &oversized, None);
+}
+
+#[test]
+fn summary_preserves_verdicts_and_distinguishes_excerpts_from_capture_failures() {
+    let package = Package::new();
+    let check = |name, code| {
+        json!({
+            "name": name, "argv": [program("sh"), "-c", code],
+            "requires": [program("sh")], "profiles":["fast"], "timeout_seconds":5
+        })
+    };
+    let mut skipped = check("later", "touch must-not-execute");
+    skipped["profiles"] = json!(["full"]);
+    let mut warned = check("warnings", "printf 'warning: first\\nwarning: second\\n'");
+    warned["warnings"] = json!("fail");
+    let manifest = json!({"version":2,"checks":[
+        check("good", "printf 'verbose success'"),
+        check("bad", "printf 'begin'; cat noise; printf 'end'; exit 3"),
+        check("blocked", "exit 127"), warned, skipped
+    ]});
+    fs::write(
+        package.project.join(".project-checks.json"),
+        manifest.to_string(),
+    )
+    .unwrap();
+    fs::write(package.project.join("noise"), "📘".repeat(3000)).unwrap();
+    let (code, full) = package.report(&["fast", "--json"]);
+    let (summary_code, summary) = package.report(&["--summary", "fast", "--json"]);
+    assert_eq!((code, summary_code), (1, 1));
+    assert_eq!(summary["mode"], "summary");
+    assert_eq!(summary["status"], "failed");
+    assert_eq!(
+        summary["counts"],
+        json!({"passed":2,"failed":2,"blocked":1,"not applicable":1})
+    );
+    let checks = summary["checks"].as_array().unwrap();
+    assert_eq!(checks.len(), 6);
+    for (index, record) in checks.iter().enumerate() {
+        for field in ["name", "status", "returncode", "reason"] {
+            assert_eq!(record[field], full["checks"][index][field]);
+        }
+    }
+    assert_eq!(checks[0]["finding_count"], 0);
+    assert!(checks[0].get("findings").is_none());
+    assert!(checks[1].get("diagnostics").is_none());
+    assert_eq!(full["checks"][1]["diagnostics"], "verbose success");
+    let bad = &checks[2];
+    let text = bad["diagnostics"].as_str().unwrap();
+    assert!(text.starts_with("begin") && text.contains("end") && text.len() <= 4096);
+    assert_eq!(
+        bad["diagnostic_bytes"],
+        full["checks"][2]["diagnostics"].as_str().unwrap().len()
+    );
+    assert_eq!(bad["excerpt_truncated"], true);
+    assert!(bad.get("output_truncated").is_none());
+    assert_eq!(bad["reason"], "exit_status");
+    assert_eq!(checks[3]["reason"], "command_unavailable");
+    assert_eq!(checks[4]["reason"], "warning_policy");
+    assert_eq!(checks[4]["returncode"], 0);
+    assert_eq!(checks[4]["warning_count"], 2);
+    assert!(!package.project.join("must-not-execute").exists());
+}
+
+#[test]
+fn watch_summary_flushes_blockers_and_recovers_without_success_logs() {
+    let package = Package::new();
+    fs::write(package.project.join(".project-checks.json"), "invalid").unwrap();
+    let mut running = Running::spawn(package.command(&["watch", "--summary"]));
+    let blocked = running.report();
+    assert_eq!(blocked["mode"], "summary");
+    assert_eq!(blocked["status"], "blocked");
+    assert_eq!(blocked["checks"], json!([]));
+    package.manifest("printf 'success'");
+    let passed = running.report();
+    assert_eq!(passed["mode"], "summary");
+    assert_eq!(passed["status"], "passed");
+    assert_eq!(passed["counts"]["passed"], 2);
+    assert!(passed["checks"][1].get("diagnostics").is_none());
+    assert_eq!(running.signal_and_wait(Signal::SIGINT), 130);
 }

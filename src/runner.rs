@@ -1,9 +1,9 @@
 use crate::environment::{self, Loaded};
 use crate::manifest::{Check, Manifest, WarningPolicy};
 use crate::process::{CaptureFailure, CaptureMode, Signals, capture};
+use crate::report::{Output, RunReport};
 use crate::{
-    Error, MAX_OUTPUT_BYTES, MAX_REPORT_BYTES, MAX_SCANNER_REPORT_BYTES, Result, diagnostics, docs,
-    git, util,
+    Error, MAX_OUTPUT_BYTES, MAX_SCANNER_REPORT_BYTES, Result, diagnostics, docs, git, util,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -135,12 +135,14 @@ pub fn run_check(
     let cwd = match util::resolve_inside(root, &check.cwd) {
         Ok(cwd) if cwd.is_dir() => cwd,
         _ => {
+            result["reason"] = json!("working_directory");
             result["diagnostics"] =
                 json!("working directory is unavailable or escapes the project");
             return Ok(result);
         }
     };
     if let Some(blocker) = &environment.blocker {
+        result["reason"] = json!("environment");
         result["diagnostics"] = json!(format!("project environment unavailable: {blocker}"));
         return Ok(result);
     }
@@ -152,6 +154,7 @@ pub fn run_check(
         .cloned()
         .collect();
     if !missing.is_empty() {
+        result["reason"] = json!("missing_programs");
         result["diagnostics"] = json!(format!(
             "missing required programs: {}\n{}",
             missing.join(", "),
@@ -205,6 +208,7 @@ pub fn run_check(
     ) {
         Ok(captured) => captured,
         Err(error) => {
+            result["reason"] = json!("start_error");
             result["diagnostics"] = json!(format!(
                 "runner could not start {:?}: {error}\n{}",
                 check.argv[0],
@@ -218,6 +222,7 @@ pub fn run_check(
         Some(CaptureFailure::Timeout) => {
             result["status"] = json!("failed");
             result["timed_out"] = json!(true);
+            result["reason"] = json!("timeout");
             result["diagnostics"] = json!(format!(
                 "timeout after {} seconds; raise timeout_seconds or move the check to the full profile\n",
                 check.timeout_seconds
@@ -227,6 +232,7 @@ pub fn run_check(
             result["status"] = json!("failed");
             result["returncode"] = json!(captured.returncode);
             result["output_truncated"] = json!(true);
+            result["reason"] = json!("output_limit");
             result["diagnostics"] = json!(format!(
                 "output limit exceeded ({MAX_OUTPUT_BYTES} bytes); partial diagnostics cannot establish a passing check\n"
             ));
@@ -241,8 +247,7 @@ pub fn run_check(
         }
     }
     let output = String::from_utf8_lossy(&captured.output);
-    let prefix = result["diagnostics"].as_str().unwrap_or("");
-    result["diagnostics"] = json!(format!("{prefix}{output}"));
+    append_diagnostic(&mut result, &output);
     diagnostics::apply(check, &output, toolchain_hint(environment), &mut result);
     result["duration_seconds"] = json!((started.elapsed().as_secs_f64() * 1000.0).round() / 1000.0);
     Ok(result)
@@ -251,7 +256,7 @@ pub fn run_check(
 pub fn baseline(root: &Path, scratch: &Path, tools: &Tools, signals: &Signals) -> Result<Value> {
     if !tools.rules.is_dir() {
         return Ok(
-            json!({"name":"baseline","status":"blocked","diagnostics":"portable quality rules are unavailable"}),
+            json!({"name":"baseline","status":"blocked","reason":"rules_unavailable","diagnostics":"portable quality rules are unavailable"}),
         );
     }
     let report_path = scratch.join("semgrep.json");
@@ -300,7 +305,7 @@ pub fn baseline(root: &Path, scratch: &Path, tools: &Tools, signals: &Signals) -
     let parsed = util::read_limited(&report_path, MAX_SCANNER_REPORT_BYTES)
         .and_then(|text| util::parse_json(&text));
     match parsed {
-        Ok(report)
+        Ok(mut report)
             if report["paths"]["scanned"].is_array()
                 && report["results"].is_array()
                 && report["errors"].is_array() =>
@@ -321,9 +326,6 @@ pub fn baseline(root: &Path, scratch: &Path, tools: &Tools, signals: &Signals) -
                 .expect("validated paths")
                 .len();
             result["scanned_files"] = json!(scanned);
-            result["findings"] = json!(findings);
-            result["parser_errors"] = json!(errors);
-            result["advisory_findings"] = json!(advisory);
             let mut extra = format!(
                 "\nBaseline policy: {blocking} blocking findings, {} SQL review advisories, {} parser errors.\n",
                 advisory.len(),
@@ -331,6 +333,13 @@ pub fn baseline(root: &Path, scratch: &Path, tools: &Tools, signals: &Signals) -
             );
             if blocking > 0 || !errors.is_empty() {
                 result["status"] = json!("failed");
+                if result.get("reason").is_none() {
+                    result["reason"] = json!(if blocking > 0 {
+                        "baseline_findings"
+                    } else {
+                        "parser_errors"
+                    });
+                }
             } else if scanned == 0 && result["status"] == "passed" {
                 result["status"] = json!("not applicable");
                 extra.push_str("\nNo supported source files were scanned.\n");
@@ -338,6 +347,9 @@ pub fn baseline(root: &Path, scratch: &Path, tools: &Tools, signals: &Signals) -
             extra.push_str(
                 "\nBaseline covers Python only; project checks must cover other languages.\n",
             );
+            result["findings"] = report["results"].take();
+            result["parser_errors"] = report["errors"].take();
+            result["advisory_findings"] = Value::Array(advisory);
             append_diagnostic(&mut result, &extra);
         }
         _ => {
@@ -345,6 +357,9 @@ pub fn baseline(root: &Path, scratch: &Path, tools: &Tools, signals: &Signals) -
             // output overflow, just because a coverage file is missing.
             if result["status"] != "failed" {
                 result["status"] = json!("blocked");
+                if result.get("reason").is_none() {
+                    result["reason"] = json!("scanner_report");
+                }
             }
             append_diagnostic(
                 &mut result,
@@ -371,8 +386,9 @@ fn print_environment(report: &Value) {
 }
 
 fn append_diagnostic(result: &mut Value, extra: &str) {
-    let text = result["diagnostics"].as_str().unwrap_or("");
-    result["diagnostics"] = json!(format!("{text}{extra}"));
+    if let Value::String(text) = &mut result["diagnostics"] {
+        text.push_str(extra);
+    }
 }
 
 pub fn compiler_cache(root: &Path) -> Option<PathBuf> {
@@ -455,52 +471,13 @@ pub fn documentation_checks(
     checks
 }
 
-pub fn aggregate(results: &[Value]) -> &'static str {
-    let selected: Vec<_> = results
-        .iter()
-        .filter(|result| result["status"] != "not applicable")
-        .collect();
-    if selected.is_empty() || selected.iter().any(|result| result["status"] == "failed") {
-        "failed"
-    } else if selected.iter().any(|result| result["status"] != "passed") {
-        "blocked"
-    } else {
-        "passed"
-    }
-}
-
-fn compact_record(name: &Value, returncode: &Value) -> Value {
-    json!({"name":name,"status":"failed","diagnostics":"aggregate report limit exceeded (32 MiB); diagnostics omitted; checks continue","output_truncated":true,"returncode":returncode})
-}
-
-fn compact_capacity(name: &str) -> Result<usize> {
-    // Any real return code/null serializes within this worst-case signed integer.
-    Ok(serde_json::to_vec(&compact_record(&json!(name), &json!(i64::MIN)))?.len() + 1)
-}
-
-fn retain_result(mut result: Value, retained: &mut usize, reserved: usize) -> Result<Value> {
-    let room = (MAX_REPORT_BYTES - 1024)
-        .saturating_sub(*retained)
-        .saturating_sub(reserved);
-    let size = serde_json::to_vec(&result)?.len() + 1;
-    if size > room {
-        result = compact_record(&result["name"], &result["returncode"]);
-    }
-    let size = serde_json::to_vec(&result)?.len() + 1;
-    if size > room {
-        return Err(Error::new(
-            "aggregate report cannot retain check identities within 32 MiB",
-        ));
-    }
-    *retained += size;
-    Ok(result)
-}
+pub use crate::report::aggregate;
 
 pub fn run(
     root: &Path,
     manifest: &Manifest,
     profile: &str,
-    json_output: bool,
+    output: Output,
     tools: &Tools,
     signals: &Signals,
     cache_override: Option<&Path>,
@@ -512,28 +489,22 @@ pub fn run(
         .map(Path::to_path_buf)
         .or_else(|| compiler_cache(root))
         .unwrap_or_else(|| scratch.path().to_path_buf());
-    let mut retained = 0;
     let checks = documentation_checks(root, manifest, profile, tools);
-    let mut reserved = checks.iter().try_fold(0, |sum, check| {
-        compact_capacity(&check.name).map(|size| sum + size)
-    })?;
-    let mut results = vec![retain_result(
-        baseline(root, scratch.path(), tools, signals)?,
-        &mut retained,
-        reserved,
-    )?];
-    if !json_output {
-        println!("{}", results[0]["diagnostics"].as_str().unwrap_or(""));
+    let mut results = RunReport::new(&checks, output)?;
+    let scan = results.push(baseline(root, scratch.path(), tools, signals)?)?;
+    if output == Output::Text {
+        println!("{}", scan["diagnostics"].as_str().unwrap_or(""));
     }
     let environment = environment::load(root, manifest.environment.as_ref(), &tools.nix, signals)?;
-    if !json_output && let Some(report) = &environment.report {
+    if output == Output::Text
+        && let Some(report) = &environment.report
+    {
         print_environment(report);
     }
     for check in checks {
         signals.check()?;
-        reserved -= compact_capacity(&check.name)?;
         let result = if selected(&check, profile) {
-            if !json_output {
+            if output == Output::Text {
                 println!("==> {}", check.name);
                 io::stdout().flush()?;
             }
@@ -549,27 +520,22 @@ pub fn run(
         } else {
             json!({"name":check.name,"status":"not applicable","diagnostics":""})
         };
-        let result = retain_result(result, &mut retained, reserved)?;
-        if !json_output
+        let result = results.push(result)?;
+        if output == Output::Text
             && let Some(text) = result["diagnostics"]
                 .as_str()
                 .filter(|text| !text.is_empty())
         {
             println!("{text}");
         }
-        results.push(result);
     }
     signals.check()?;
-    let mut report =
-        json!({"version":1,"profile":profile,"status":aggregate(&results),"checks":results});
+    let mut report = results.finish(profile, environment.report);
     add_selection_notice(&mut report, manifest, profile);
-    if let Some(environment) = environment.report {
-        report["environment"] = environment;
-    }
-    if json_output {
-        println!("{}", serde_json::to_string(&report)?);
+    if output != Output::Text {
+        crate::report::write_json(&report)?;
     } else {
-        for result in &results {
+        for result in report["checks"].as_array().expect("run checks") {
             println!(
                 "{}: {}",
                 result["status"].as_str().unwrap_or("failed"),
@@ -660,8 +626,8 @@ pub fn plan(
     } else {
         "ready"
     };
-    let mut report =
-        json!({"version":1,"mode":"plan","profile":profile,"status":status,"checks":checks});
+    let mut report = json!({"version":1,"mode":"plan","profile":profile,"status":status});
+    report["checks"] = Value::Array(checks);
     add_selection_notice(&mut report, manifest, profile);
     if let Some(environment) = environment.report {
         report["environment"] = environment;
@@ -699,32 +665,5 @@ mod safety_regressions {
                 "mode {mode:o}"
             );
         }
-    }
-
-    #[test]
-    fn oversized_compact_record_cannot_exceed_aggregate_budget() {
-        let mut retained = MAX_REPORT_BYTES - 100_000;
-        let record =
-            json!({"name":"a".repeat(128_000),"status":"passed","diagnostics":"","returncode":0});
-        let result = retain_result(record, &mut retained, 0);
-        assert!(result.is_err() || retained <= MAX_REPORT_BYTES);
-    }
-
-    #[test]
-    fn compact_capacity_reserves_long_valid_check_identity() {
-        let name = "a".repeat(128_000);
-        let reserved = compact_capacity(&name).unwrap();
-        let mut retained = MAX_REPORT_BYTES - reserved - 2048;
-        let first = retain_result(json!({"name":"earlier","status":"passed","diagnostics":"x".repeat(4096),"returncode":0}), &mut retained, reserved).unwrap();
-        assert_eq!(first["status"], "failed");
-        let last = retain_result(
-            json!({"name":name,"status":"passed","diagnostics":"x".repeat(4096),"returncode":0}),
-            &mut retained,
-            0,
-        )
-        .unwrap();
-        assert_eq!(last["name"], name);
-        assert_eq!(last["status"], "failed");
-        assert!(retained < MAX_REPORT_BYTES);
     }
 }

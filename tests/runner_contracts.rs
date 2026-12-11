@@ -1,6 +1,7 @@
 use project_check::environment::Loaded;
 use project_check::manifest::{self, Check, ExpectedWarning, Manifest};
 use project_check::process::Signals;
+use project_check::report::Output;
 use project_check::runner::{self, Tools};
 use serde_json::{Value, json};
 use std::env;
@@ -575,6 +576,7 @@ fn baseline_f3_overflow_is_not_downgraded_by_missing_or_malformed_coverage() {
         let result = fixture.baseline();
         assert_eq!(result["status"], "failed", "{result}");
         assert_eq!(result["output_truncated"], true);
+        assert_eq!(result["reason"], "output_limit");
         assert!(diagnostics(&result).contains("output limit exceeded"));
         assert!(diagnostics(&result).contains("valid coverage report"));
     }
@@ -621,7 +623,7 @@ fn repository_full_plans_and_runs_the_same_gate_as_fast() {
             &fixture.root,
             &manifest,
             profile,
-            true,
+            Output::Json,
             &fixture.tools,
             &Signals::none(),
             Some(&fixture.cache),
@@ -657,7 +659,7 @@ fn automatic_docs_do_not_hide_an_empty_manifest_selection() {
         &fixture.root,
         &manifest,
         "full",
-        true,
+        Output::Json,
         &fixture.tools,
         &Signals::none(),
         Some(&fixture.cache),
@@ -690,7 +692,7 @@ fn run_continues_after_failures_and_blockers_and_skips_full_only_checks() {
         &fixture.root,
         &manifest,
         "fast",
-        true,
+        Output::Json,
         &fixture.tools,
         &Signals::none(),
         Some(&fixture.cache),
@@ -724,17 +726,17 @@ fn run_continues_after_failures_and_blockers_and_skips_full_only_checks() {
 }
 
 #[test]
-fn run_environment_only_blockers_remain_blocked_in_both_output_modes() {
+fn run_environment_only_blockers_remain_blocked_in_all_output_modes() {
     let fixture = Fixture::new();
     let mut missing = fixture.check("missing", "exit 0");
     missing.requires = vec!["synthetic-missing-checker".into()];
     let manifest = fixture.manifest(vec![missing]);
-    for json_output in [false, true] {
+    for output in [Output::Text, Output::Json, Output::Summary] {
         let report = runner::run(
             &fixture.root,
             &manifest,
             "fast",
-            json_output,
+            output,
             &fixture.tools,
             &Signals::none(),
             Some(&fixture.cache),
@@ -756,12 +758,12 @@ fn run_retains_expected_warning_details_and_reuses_explicit_cache() {
         max_count: 1,
     }];
     let manifest = fixture.manifest(vec![check]);
-    for (json_output, cache_state) in [(false, "cold"), (true, "reused")] {
+    for (output, cache_state) in [(Output::Text, "cold"), (Output::Json, "reused")] {
         let report = runner::run(
             &fixture.root,
             &manifest,
             "fast",
-            json_output,
+            output,
             &fixture.tools,
             &Signals::none(),
             Some(&fixture.cache),
@@ -801,7 +803,11 @@ fn run_output_modes_render_expected_warnings_and_complete_json_reports() {
             &fixture.root,
             &fixture.manifest(vec![check]),
             "fast",
-            mode == "json",
+            if mode == "json" {
+                Output::Json
+            } else {
+                Output::Text
+            },
             &fixture.tools,
             &Signals::none(),
             Some(&fixture.cache),
@@ -1044,7 +1050,7 @@ fn run_json(fixture: &Fixture, manifest: &Manifest) -> Value {
         &fixture.root,
         manifest,
         "fast",
-        true,
+        Output::Json,
         &fixture.tools,
         &Signals::none(),
         Some(&fixture.cache),
@@ -1154,7 +1160,7 @@ fn unavailable_environment_blocks_project_checks_but_not_baseline() {
         &fixture.root,
         &manifest,
         "fast",
-        true,
+        Output::Json,
         &tools,
         &Signals::none(),
         Some(&fixture.cache),
@@ -1182,6 +1188,7 @@ fn host_task_exhaustion_is_an_environment_blocker_not_a_code_failure() {
         let result = fixture.execute(&check);
         assert_eq!(result["status"], "blocked", "{line}");
         assert_eq!(result["resource_exhausted"], true);
+        assert_eq!(result["reason"], "resource_exhausted");
         assert!(diagnostics(&result).contains("task limit"));
     }
     // An ordinary failure that merely mentions threads stays a failure.

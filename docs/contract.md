@@ -25,6 +25,40 @@ Run commands from the project root. See the [guide](guide.md) for examples.
   no supported files is `not applicable`; parser errors fail it. A run with
   no applicable checks does not pass.
 
+## Compact JSON for agents
+
+`--summary` implies JSON for `baseline`, `fast`, `full` and `watch`. It can
+appear with `--json` in either order. Plans and migrations reject it. Watch
+flushes one JSON object per report. Execution, limits and exit codes stay the
+same as for full JSON.
+
+- `mode` is `summary`. `counts` groups all check records by `passed`, `failed`,
+  `blocked` and `not applicable`. Use the top-level `status` for the verdict.
+  When every check is inapplicable the run fails with
+  `reason: "no_applicable_checks"`. A runner error can block the run before
+  any check starts, with top-level `diagnostics` and zero counts.
+- Each check keeps its name, status, return code and duration when available.
+  Nonzero `warning_count` includes expected warnings. The summary omits
+  warning declarations and replaces scanner arrays with `finding_count`
+  (including advisories), `advisory_count` and `parser_error_count`.
+- Failed and blocked checks retain diagnostic excerpts. Shared environment
+  errors appear once under `environment`. Excerpts use up to 4 KiB each and
+  16 KiB total in report order, measured in UTF-8 before JSON escaping.
+  Long excerpts keep the beginning and end. When space runs out the excerpt
+  can be empty. `excerpt_truncated` and `diagnostic_bytes` identify shortened
+  text and its original size. Only `output_truncated` indicates a capture or
+  aggregate report overflow. Check names and metadata are outside this budget.
+
+Both JSON run formats supply machine-readable check reasons. Consumers should
+preserve the reported status if they encounter a new reason.
+
+| Category | Reasons |
+| --- | --- |
+| Prerequisites | `working_directory`, `environment`, `missing_programs`, `rules_unavailable` |
+| Command or host | `start_error`, `command_unavailable`, `toolchain`, `resource_exhausted`, `exit_status` |
+| Policy or scanner | `warning_policy`, `baseline_findings`, `parser_errors`, `scanner_report` |
+| Limits | `timeout`, `output_limit`, `report_limit` |
+
 ## `.project-checks.json`
 
 Use a supported `version` (1–3) and a nonempty `checks` array. The schema

@@ -1,5 +1,6 @@
 use crate::manifest::{self, MANIFEST, Manifest};
 use crate::process::Signals;
+use crate::report::Output;
 use crate::runner::{self, Tools};
 use crate::{Error, Result};
 use std::collections::BTreeMap;
@@ -129,18 +130,18 @@ fn rebase_snapshot(
     Ok(())
 }
 
-pub fn watch(root: &Path, json_output: bool, tools: &Tools, signals: &Signals) -> Result<()> {
+pub fn watch(root: &Path, output: Output, tools: &Tools, signals: &Signals) -> Result<()> {
     let mut document = match manifest::load(root) {
         Ok(document) => document,
         Err(error) => {
-            crate::cli::report_blocked(&error, json_output);
+            crate::cli::report_blocked(&error, output);
             Manifest::empty()
         }
     };
     let mut filters = compile_patterns(&document.watch_ignore, signals)?;
     let mut previous = snapshot_filtered(root, &filters, signals)?;
     if document.version != 0 {
-        runner::run(root, &document, "fast", json_output, tools, signals, None)?;
+        runner::run(root, &document, "fast", output, tools, signals, None)?;
     }
     let mut changed_at = None;
     loop {
@@ -150,7 +151,7 @@ pub fn watch(root: &Path, json_output: bool, tools: &Tools, signals: &Signals) -
             Ok(snapshot) => snapshot,
             Err(error) if error.interrupted.is_some() => return Err(error),
             Err(error) => {
-                crate::cli::report_blocked(&error, json_output);
+                crate::cli::report_blocked(&error, output);
                 continue;
             }
         };
@@ -168,7 +169,7 @@ pub fn watch(root: &Path, json_output: bool, tools: &Tools, signals: &Signals) -
             Err(error) if error.interrupted.is_some() => return Err(error),
             Err(error) => {
                 changed_at = None;
-                crate::cli::report_blocked(&error, json_output);
+                crate::cli::report_blocked(&error, output);
                 continue;
             }
         };
@@ -178,14 +179,14 @@ pub fn watch(root: &Path, json_output: bool, tools: &Tools, signals: &Signals) -
             if error.interrupted.is_some() {
                 return Err(error);
             }
-            crate::cli::report_blocked(&error, json_output);
+            crate::cli::report_blocked(&error, output);
             changed_at = Some(Instant::now());
             continue;
         }
         document = loaded;
         filters = compiled;
         changed_at = None;
-        runner::run(root, &document, "fast", json_output, tools, signals, None)?;
+        runner::run(root, &document, "fast", output, tools, signals, None)?;
     }
 }
 
