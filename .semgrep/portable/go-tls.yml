@@ -1,0 +1,6 @@
+rules:
+  - id: go-no-disabled-tls-verification
+    languages: [go]
+    severity: ERROR
+    message: Keep TLS verification enabled. Configure RootCAs and ServerName for private endpoints.
+    pattern: 'tls.Config{..., InsecureSkipVerify: true, ...}'

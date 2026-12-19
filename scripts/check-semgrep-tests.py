@@ -36,9 +36,7 @@ def validate(report: dict, rules: Path, fixtures: Path) -> int:
         raise ValueError("duplicate rule IDs")
     expected: set[tuple[str, str, int]] = set()
     negative: set[tuple[str, str, int]] = set()
-    targets = sorted(
-        path for path in fixtures.iterdir() if path.suffix in {".py", ".rs"}
-    )
+    targets = sorted(path for path in fixtures.iterdir() if path.is_file())
     if not rule_ids or not targets or report.get("errors"):
         raise ValueError("missing rules/fixtures or Semgrep scan errors")
     for path in targets:

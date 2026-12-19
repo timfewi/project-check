@@ -1,6 +1,7 @@
 # Synthetic scanner input: never execute.
 import ssl
 import subprocess
+import yaml
 
 # ruleid: python-no-shell-execution
 subprocess.run("printf synthetic", shell=True)
@@ -16,3 +17,12 @@ context = ssl.create_default_context()
 database.execute(f"SELECT * FROM {table}")
 # ok: python-review-formatted-sql
 database.execute("SELECT * FROM entries WHERE id = ?", (identifier,))
+
+# ruleid: python-no-unsafe-yaml
+yaml.unsafe_load(document)
+# ruleid: python-no-unsafe-yaml
+yaml.load(document, Loader=yaml.UnsafeLoader)
+# ok: python-no-unsafe-yaml
+yaml.safe_load(document)
+# ok: python-no-unsafe-yaml
+yaml.load(document, Loader=yaml.SafeLoader)

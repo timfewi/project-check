@@ -1,0 +1,11 @@
+rules:
+  - id: python-no-unsafe-yaml
+    languages: [python]
+    severity: ERROR
+    message: Parse configuration with yaml.safe_load or yaml.safe_load_all.
+    pattern-either:
+      - pattern: yaml.unsafe_load(...)
+      - pattern: yaml.unsafe_load_all(...)
+      - pattern: yaml.load(..., Loader=yaml.UnsafeLoader, ...)
+      - pattern: yaml.load(..., Loader=yaml.Loader, ...)
+      - pattern: yaml.load(..., Loader=yaml.CLoader, ...)

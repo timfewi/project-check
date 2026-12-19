@@ -4,7 +4,7 @@ Run commands from the project root. See the [guide](guide.md) for examples.
 
 | Command | What it does |
 | --- | --- |
-| `project-check baseline` | Run just the built-in Python scan. No manifest needed. |
+| `project-check baseline` | Run the portable Semgrep rules. No manifest needed. |
 | `project-check fast` / `full` | Run the baseline and checks tagged with that profile. `full` does not implicitly include `fast`. |
 | `project-check watch` | Run `fast` on startup and after batched edits. An invalid manifest blocks checks until repaired. |
 | `project-check migrate` | Preview a schema upgrade if needed; add `--write` to apply it. No checks run. |
@@ -24,6 +24,21 @@ Run commands from the project root. See the [guide](guide.md) for examples.
   passed. A check timeout or output overflow fails the check. A baseline with
   no supported files is `not applicable`; parser errors fail it. A run with
   no applicable checks does not pass.
+
+## Portable baseline
+
+| Source | Patterns checked |
+| --- | --- |
+| Python | Shell execution, disabled TLS verification, unsafe YAML loaders and formatted SQL |
+| JavaScript and TypeScript | Disabling TLS verification in selected Node.js APIs or the environment |
+| Go and Rust | Disabling certificate or hostname checks in selected client APIs |
+| Bash and `package.json` scripts | Piping downloads into shells and disabling selected npm or Bun verification checks |
+
+Only a `WARNING` from `python-review-formatted-sql` is advisory. All other
+findings and parser errors fail the scan. The JSON field `language_coverage`
+lists the supported languages. The `json` entry covers only scripts in
+`package.json`. Use `scanned_files` to see how many files Semgrep actually read.
+Add project-specific checks for other risks and languages.
 
 ## Compact JSON for agents
 

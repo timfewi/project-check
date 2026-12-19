@@ -1,0 +1,10 @@
+rules:
+  - id: javascript-no-disabled-tls-verification
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Keep TLS verification enabled. Configure a trusted CA for private endpoints.
+    pattern-either:
+      - pattern: process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0"
+      - pattern: process.env["NODE_TLS_REJECT_UNAUTHORIZED"] = "0"
+      - pattern: 'new https.Agent({..., rejectUnauthorized: false, ...})'
+      - pattern: 'tls.connect(..., {..., rejectUnauthorized: false, ...}, ...)'

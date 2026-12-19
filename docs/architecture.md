@@ -11,9 +11,11 @@ binaries and pins Semgrep, its rules, and the CA bundle.
    directory as the project root and validate `.project-checks.json` when the
    selected command needs it. The runner does not search for a project or
    invent checks for its toolchain.
-2. [`runner.rs`](../src/runner.rs) runs the built-in Python baseline: it flags shell
-   execution and disabled TLS verification, and flags formatted SQL for review.
-   Other languages need project checks. The report includes what was scanned.
+2. [`runner.rs`](../src/runner.rs) runs Semgrep against the packaged
+   [portable rules](../.semgrep/portable). The [contract](contract.md#portable-baseline)
+   lists the language coverage and blocking policy. Dependency checks use a
+   [separate command](guide.md#check-lockfiles-before-installing) so the baseline
+   needs no advisory database or network access.
 3. [`environment.rs`](../src/environment.rs) loads the declared Nix devShell, if any,
    once per run or plan. It uses exported variables, with the devShell's `PATH`
    first, without executing shell hooks. The baseline uses neither.

@@ -17,7 +17,8 @@ pkgs.runCommand "project-check-quality-rules-check"
     export SEMGREP_LOG_FILE="$TMPDIR/semgrep.log"
     export SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
     mkdir -p foreign/project/lib
-    cp ${../tests/portable-quality/foreign.py} foreign/project/lib/foreign.py
+    cp ${../tests/portable-quality}/foreign.* foreign/project/lib/
+    cp ${../tests/portable-quality/package.jsonc} foreign/project/lib/package.json
     semgrep scan --config ${qualityRules} --strict --json \
       --no-rewrite-rule-ids --metrics=off --disable-version-check --jobs 1 \
       foreign/project/lib > report.json

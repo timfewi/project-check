@@ -253,6 +253,16 @@ pub fn run_check(
     Ok(result)
 }
 
+const BASELINE_LANGUAGES: &[&str] = &[
+    "python",
+    "javascript",
+    "typescript",
+    "go",
+    "rust",
+    "bash",
+    "json",
+];
+
 pub fn baseline(root: &Path, scratch: &Path, tools: &Tools, signals: &Signals) -> Result<Value> {
     if !tools.rules.is_dir() {
         return Ok(
@@ -301,7 +311,7 @@ pub fn baseline(root: &Path, scratch: &Path, tools: &Tools, signals: &Signals) -
         signals,
     )?;
     result["rules_package"] = json!(tools.rules);
-    result["language_coverage"] = json!(["python"]);
+    result["language_coverage"] = json!(BASELINE_LANGUAGES);
     let parsed = util::read_limited(&report_path, MAX_SCANNER_REPORT_BYTES)
         .and_then(|text| util::parse_json(&text));
     match parsed {
@@ -344,9 +354,10 @@ pub fn baseline(root: &Path, scratch: &Path, tools: &Tools, signals: &Signals) -
                 result["status"] = json!("not applicable");
                 extra.push_str("\nNo supported source files were scanned.\n");
             }
-            extra.push_str(
-                "\nBaseline covers Python only; project checks must cover other languages.\n",
-            );
+            extra.push_str(&format!(
+                "\nThe baseline covers {} (JSON limited to package.json scripts).\n",
+                BASELINE_LANGUAGES.join(", ")
+            ));
             result["findings"] = report["results"].take();
             result["parser_errors"] = report["errors"].take();
             result["advisory_findings"] = Value::Array(advisory);

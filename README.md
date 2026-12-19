@@ -17,5 +17,6 @@ Already have Nix with flakes enabled, but not the runner? Use
 `nix run github:timfewi/project-check -- fast --plan`.
 
 - [Guide](./docs/guide.md) — set up your first check and use it in CI.
+- [Before installation](./docs/guide.md#check-lockfiles-before-installing) — check locked versions against a local OSV database.
 - [Contract](./docs/contract.md) — configuration, flags, and exit codes.
 - [Architecture](./docs/architecture.md) — how the runner and its companion fit together.

@@ -23,6 +23,7 @@
         {
           default = projectCheck;
           project-check = projectCheck;
+          check-lockfiles = pkgs.callPackage ./packages/check-lockfiles.nix { };
           project-docs = pkgs.callPackage ./packages/project-docs.nix { };
           quality-rules = qualityRules;
         }
@@ -37,6 +38,9 @@
         {
           # Native contracts and linting do not depend on the Semgrep package.
           rust-tests = pkgs.callPackage ./packages/project-check-core.nix { };
+          check-lockfiles = pkgs.callPackage ./packages/check-lockfiles-check.nix {
+            checkLockfiles = pkgs.callPackage ./packages/check-lockfiles.nix { };
+          };
           semgrep-compatibility = import ./tests/semgrep-compatibility.nix { inherit pkgs; };
           # Round-trips the immutable portable rules against their positive and
           # negative fixtures through the real Semgrep scanner. Opt-in: it builds

@@ -505,7 +505,18 @@ fn baseline_coverage_errors_and_malformed_reports_never_pass() {
         fixture.scanner(Some(&report), "", 0);
         let result = fixture.baseline();
         assert_eq!(result["status"], status, "{report}: {result}");
-        assert_eq!(result["language_coverage"], json!(["python"]));
+        assert_eq!(
+            result["language_coverage"],
+            json!([
+                "python",
+                "javascript",
+                "typescript",
+                "go",
+                "rust",
+                "bash",
+                "json"
+            ])
+        );
         if status == "not applicable" {
             assert!(diagnostics(&result).contains("No supported source files"));
         }
@@ -528,6 +539,12 @@ fn baseline_only_known_sql_advisories_are_nonblocking_and_scanner_argv_is_pinned
     let fixture = Fixture::new();
     let advisory = json!({"check_id":"python-review-formatted-sql","extra":{"severity":"WARNING"}});
     for (findings, errors, code, status) in [
+        (
+            json!([{"check_id":"package-no-download-piped-to-shell","extra":{"severity":"ERROR"}}]),
+            json!([]),
+            0,
+            "failed",
+        ),
         (json!([advisory]), json!([]), 0, "passed"),
         (json!([advisory]), json!([]), 3, "failed"),
         (json!([advisory]), json!([{}]), 0, "failed"),

@@ -1,0 +1,49 @@
+rules:
+  - id: bash-no-download-piped-to-shell
+    languages: [bash]
+    severity: ERROR
+    message: Verify the downloaded artifact against a trusted digest before running it.
+    pattern-either: &download
+      - pattern: curl ... | sh ...
+      - pattern: curl ... | bash ...
+      - pattern: wget ... | sh ...
+      - pattern: wget ... | bash ...
+      - pattern: curl ... | sudo sh ...
+      - pattern: curl ... | sudo bash ...
+      - pattern: wget ... | sudo sh ...
+      - pattern: wget ... | sudo bash ...
+  - id: bash-no-disabled-package-verification
+    languages: [bash]
+    severity: ERROR
+    message: Keep package integrity checks and registry TLS verification enabled.
+    pattern-either: &verification
+      - pattern: bun install ... --no-verify ...
+      - pattern: bun add ... --no-verify ...
+      - pattern: npm ... --strict-ssl=false ...
+      - pattern: npm config set strict-ssl false
+  - id: package-no-download-piped-to-shell
+    languages: [json]
+    severity: ERROR
+    message: Verify downloaded artifacts before running them in package scripts.
+    paths:
+      include: ["**/package.json"]
+    patterns:
+      - pattern-inside: '"scripts": {...}'
+      - pattern: '"$KEY": "$CMD"'
+      - metavariable-pattern:
+          metavariable: $CMD
+          language: bash
+          pattern-either: *download
+  - id: package-no-disabled-package-verification
+    languages: [json]
+    severity: ERROR
+    message: Keep package integrity checks and registry TLS verification enabled.
+    paths:
+      include: ["**/package.json"]
+    patterns:
+      - pattern-inside: '"scripts": {...}'
+      - pattern: '"$KEY": "$CMD"'
+      - metavariable-pattern:
+          metavariable: $CMD
+          language: bash
+          pattern-either: *verification
