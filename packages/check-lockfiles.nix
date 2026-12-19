@@ -10,7 +10,7 @@ pkgs.writeShellApplication {
       echo "       check-lockfiles [--refresh] --json LOCKFILE"
     }
 
-    options=(scan source --offline --no-resolve --config ${policy})
+    options=(scan source --offline --no-resolve --no-call-analysis=go --no-call-analysis=rust --config ${policy})
     case "''${1:-}" in
       --help|-h) usage; exit 0 ;;
       --refresh) options+=(--download-offline-databases); shift ;;

@@ -26,6 +26,7 @@
           project-check = projectCheck;
           bun-install-policy = pkgs.callPackage ./packages/bun-install-policy.nix { inherit checkLockfiles; };
           check-lockfiles = checkLockfiles;
+          supply-chain = pkgs.callPackage ./packages/supply-chain.nix { inherit checkLockfiles; };
           project-docs = pkgs.callPackage ./packages/project-docs.nix { };
           quality-rules = qualityRules;
         }
@@ -41,6 +42,9 @@
         {
           # Native contracts and linting do not depend on the Semgrep package.
           rust-tests = pkgs.callPackage ./packages/project-check-core.nix { };
+          supply-chain = pkgs.callPackage ./packages/supply-chain-check.nix {
+            supplyChain = pkgs.callPackage ./packages/supply-chain.nix { inherit checkLockfiles; };
+          };
           check-lockfiles = pkgs.callPackage ./packages/check-lockfiles-check.nix {
             inherit checkLockfiles;
             bunPolicy = pkgs.callPackage ./packages/bun-install-policy.nix { inherit checkLockfiles; };

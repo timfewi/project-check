@@ -107,6 +107,66 @@ lifecycle scripts and require a three-day minimum age for new resolutions.
 A project may override user settings. Other package managers and environments
 without this configuration need their own checks.
 
+## Check a multi-language project
+
+Run `nix run .#check-lockfiles -- --refresh /path/to/uv.lock` from this
+checkout for a strict single-file check. For the project-wide policy, build
+`nix build .#supply-chain` in a trusted checkout. Run its
+`bin/check-supply-chain` from a project root, or pass specific lockfile paths.
+The command prints the recognized package counts and advisory IDs.
+
+| Inventory | Check |
+| --- | --- |
+| Cargo.lock | crates.io advisories |
+| uv.lock, pylock.toml, requirements.txt, poetry.lock, Pipfile.lock | PyPI advisories for recognized versions |
+| go.mod | Go module advisories |
+| gradle.lockfile, gradle/verification-metadata.xml | Maven advisories for recorded coordinates |
+| bun.lock, package-lock.json, yarn.lock, pnpm-lock.yaml | npm advisories |
+| flake.lock, devenv.lock | Expected SHA-256 NAR hash format, Git revision format, basic graph and transport checks |
+
+The project-wide check blocks known malware (`MAL-` IDs and aliases), invalid
+remote pins and failed scans. Other OSV records are advisory. The separate
+Bun installation policy and standalone `check-lockfiles` still reject every
+finding. Local Nix paths need separate review. Nix verifies content against
+the declared hashes. A valid pin alone cannot establish publisher trust.
+
+The checker recursively reads existing files, skipping hidden directories,
+nested Git repos, dependency and build directories. It scans copies in a
+temporary directory without resolving dependencies or enabling call analysis.
+Database downloads happen on demand for missing or day-old snapshots.
+Set `PROJECT_CHECK_OFFLINE=1` to require fresh local data. Summaries under
+`$XDG_CACHE_HOME/project-check/supply-chain` are keyed by file contents,
+checker version and database metadata. Treat this local cache as trusted.
+
+### Optional user profile integration
+
+Review the package before placing its `bin` directory first on PATH.
+`nix profile add "$(readlink -f result)"` adds the built snapshot.
+It supplies dispatchers for the following commands. Each checks the current
+project and forwards arguments and standard input to the next executable on
+PATH. The uv dispatcher falls back to the pinned uv if needed.
+
+- Nix develop, shell, print-dev-env, build, run and flake check
+- devenv shell, test and up
+- just setup, install, build, check, verify, test, dev, start, fast and full
+- npm ci, install, i, add and update
+- uv sync, run, add, pip and build
+
+For Cargo, point `build.rustc-wrapper` in the user Cargo configuration at
+`share/project-check/rustc-wrapper` in the profile. It checks an enclosing
+Cargo.lock before compilation. Downloads can already have occurred. For
+Gradle, link `share/project-check/project-check.init.gradle` into
+`$GRADLE_USER_HOME/init.d/` to check the project before settings evaluation.
+Remove both references before removing the profile package.
+
+These checks cover the inventory on disk when the command starts. They
+cannot see subsequent resolution changes or unrecorded dependencies.
+Use frozen or locked installs and review lockfile diffs. The dispatchers
+cover common command forms in the current project. Other working directories,
+absolute executable paths, shell-specific PATH overrides, direct pip or Go
+commands and tools invoked from inside another environment may bypass them.
+For CI, invoke `check-supply-chain` explicitly before the build.
+
 ## Use the runner from a coding agent
 
 Use `project-check fast --plan --changed --json` to check prerequisites and
