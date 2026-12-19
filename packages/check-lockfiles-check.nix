@@ -1,9 +1,14 @@
-{ pkgs, checkLockfiles }:
+{
+  pkgs,
+  checkLockfiles,
+  bunPolicy,
+}:
 pkgs.runCommand "check-lockfiles-test"
   {
     nativeBuildInputs = [
       checkLockfiles
       pkgs.python3
+      pkgs.bun
     ];
   }
   ''
@@ -92,5 +97,41 @@ pkgs.runCommand "check-lockfiles-test"
     echo '{}' > package-lock.json
     expect_failure "safe project/bun.lock" package-lock.json
     OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY="$TMPDIR/missing" expect_failure "safe project/bun.lock"
+    expect_failure --json affected/bun.lock affected/Cargo.lock
+    export XDG_CONFIG_HOME="$HOME/.config"
+    export XDG_CACHE_HOME="$TMPDIR/db"
+    mkdir -p "$XDG_CONFIG_HOME"
+    ln -s ${bunPolicy} "$XDG_CONFIG_HOME/.bunfig.toml"
+    cd affected
+    echo '{"name":"example","dependencies":{"project-check-fixture":"1.0.0"}}' > package.json
+    if bun install --frozen-lockfile --registry http://127.0.0.1:1 >log 2>&1; then
+      exit 1
+    fi
+    grep -F 'MAL-2026-1234567' log || { cat log >&2; exit 1; }
+    test ! -e node_modules/project-check-fixture
+
+    cat > verify.mjs <<'EOF'
+    import assert from "node:assert/strict";
+    const policy = Bun.TOML.parse(await Bun.file("${bunPolicy}").text());
+    assert.equal(policy.install.ignoreScripts, true);
+    assert.equal(policy.install.minimumReleaseAge, 259200);
+    const { scanner } = await import(policy.install.security.scanner);
+    const clean = { name: "project-check-fixture", version: "1.0.1" };
+    const scoped = { name: "@example/fixture", version: "1.0.0-beta.1" };
+    const affected = { ...clean, version: "1.0.0" };
+    assert.deepEqual(await scanner.scan({ packages: [clean, scoped] }), []);
+    const findings = await scanner.scan({ packages: [affected, clean, scoped] });
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0].level, "fatal");
+    assert.equal(findings[0].package, affected.name);
+    assert.match(findings[0].description, /MAL-2026-1234567/);
+    EOF
+    bun verify.mjs
+    echo 'invalid archive' > "$XDG_CACHE_HOME/osv-scalibr/npm/all.zip"
+    if bun install --frozen-lockfile --registry http://127.0.0.1:1 >log 2>&1; then
+      exit 1
+    fi
+    grep -F 'OSV verification failed' log || { cat log >&2; exit 1; }
+    test ! -e node_modules/project-check-fixture
     touch "$out"
   ''

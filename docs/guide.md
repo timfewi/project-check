@@ -68,8 +68,44 @@ It cannot rule out new malware or guarantee the contents of a download.
 [npm](https://docs.npmjs.com/cli/v11/commands/npm-ci/) may be required by
 some packages. Review them before allowing execution. Isolate untrusted
 builds from credentials, including [Cargo build scripts](https://doc.rust-lang.org/cargo/reference/build-scripts.html).
-The helper runs only when invoked explicitly. It does not intercept installs
-or run during `project-check fast`.
+Use `check-lockfiles [--refresh] --json LOCKFILE` for a single OSV report
+including all recognized packages. The helper is independent of
+`project-check fast`.
+
+### Automatic Bun checks
+
+The optional `bun-install-policy` package is a global Bun configuration file.
+For a user with no existing Bun configuration, run this from a trusted
+project-check checkout. The output link keeps the scanner and its pinned
+dependencies available across Nix garbage collection.
+
+```sh
+config="${XDG_CONFIG_HOME:-$HOME}/.bunfig.toml"
+if [ ! -e "$config" ] && [ ! -L "$config" ]; then
+  nix build .#bun-install-policy --out-link "$config"
+fi
+```
+
+With Home Manager and XDG enabled, the equivalent declaration is
+`xdg.configFile.".bunfig.toml".source = project-check.packages.${system}.bun-install-policy;`.
+Use one method. Merge any existing settings before switching. Update the
+output link by rebuilding it from a reviewed revision. To disable the standalone
+policy, unlink only the configuration link you created.
+
+Run `bun install`, `bun install --frozen-lockfile` or `bun add` as usual.
+The [Bun security scanner](https://bun.com/docs/pm/security-scanner-api)
+receives resolved versions before installation, including new dependencies
+that have no lockfile yet. It creates a private temporary inventory and
+checks the npm versions locally. Findings of any severity, incomplete coverage
+of those versions and scanner errors stop installation. Git, file and URL
+sources need separate review. The scanner logs them without blocking them.
+
+The scanner refreshes missing or day-old npm data in the XDG cache on demand.
+A failed refresh blocks installation. The first download can exceed 200 MiB.
+The [Bun defaults](https://bun.com/docs/runtime/bunfig) in this policy skip
+lifecycle scripts and require a three-day minimum age for new resolutions.
+A project may override user settings. Other package managers and environments
+without this configuration need their own checks.
 
 ## Use the runner from a coding agent
 

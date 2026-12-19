@@ -18,5 +18,6 @@ Already have Nix with flakes enabled, but not the runner? Use
 
 - [Guide](./docs/guide.md) — set up your first check and use it in CI.
 - [Before installation](./docs/guide.md#check-lockfiles-before-installing) — check locked versions against a local OSV database.
+- [Automatic Bun checks](./docs/guide.md#automatic-bun-checks) — scan resolved npm versions during installation.
 - [Contract](./docs/contract.md) — configuration, flags, and exit codes.
 - [Architecture](./docs/architecture.md) — how the runner and its companion fit together.

@@ -18,12 +18,14 @@
         let
           pkgs = nixpkgs.legacyPackages.${system};
           projectCheck = pkgs.callPackage ./packages/project-check.nix { };
+          checkLockfiles = pkgs.callPackage ./packages/check-lockfiles.nix { };
           qualityRules = pkgs.callPackage ./packages/quality-rules.nix { };
         in
         {
           default = projectCheck;
           project-check = projectCheck;
-          check-lockfiles = pkgs.callPackage ./packages/check-lockfiles.nix { };
+          bun-install-policy = pkgs.callPackage ./packages/bun-install-policy.nix { inherit checkLockfiles; };
+          check-lockfiles = checkLockfiles;
           project-docs = pkgs.callPackage ./packages/project-docs.nix { };
           quality-rules = qualityRules;
         }
@@ -33,13 +35,15 @@
         system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
+          checkLockfiles = pkgs.callPackage ./packages/check-lockfiles.nix { };
           qualityRules = pkgs.callPackage ./packages/quality-rules.nix { };
         in
         {
           # Native contracts and linting do not depend on the Semgrep package.
           rust-tests = pkgs.callPackage ./packages/project-check-core.nix { };
           check-lockfiles = pkgs.callPackage ./packages/check-lockfiles-check.nix {
-            checkLockfiles = pkgs.callPackage ./packages/check-lockfiles.nix { };
+            inherit checkLockfiles;
+            bunPolicy = pkgs.callPackage ./packages/bun-install-policy.nix { inherit checkLockfiles; };
           };
           semgrep-compatibility = import ./tests/semgrep-compatibility.nix { inherit pkgs; };
           # Round-trips the immutable portable rules against their positive and

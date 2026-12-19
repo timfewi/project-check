@@ -7,6 +7,7 @@ pkgs.writeShellApplication {
   text = ''
     usage() {
       echo "Usage: check-lockfiles [--refresh] LOCKFILE..."
+      echo "       check-lockfiles [--refresh] --json LOCKFILE"
     }
 
     options=(scan source --offline --no-resolve --config ${policy})
@@ -14,6 +15,14 @@ pkgs.writeShellApplication {
       --help|-h) usage; exit 0 ;;
       --refresh) options+=(--download-offline-databases); shift ;;
     esac
+    if [[ ''${1:-} == --json ]]; then
+      shift
+      if (( $# != 1 )); then
+        usage >&2
+        exit 2
+      fi
+      options+=(--format=json --all-packages)
+    fi
     if (( $# == 0 )); then
       usage >&2
       exit 2
