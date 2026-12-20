@@ -302,6 +302,12 @@ fn expected_warnings_match_whole_literal_lines_and_count_every_occurrence() {
         (format!("{message}: unexpected suffix"), 0, "failed", 0),
         (format!("prefix {message}"), 0, "failed", 0),
         (format!("\u{1b}[33m{message}\u{1b}[0m"), 0, "failed", 0),
+        (
+            message.replace("warning", "\x1b[1;33mwarning\x1b[0m"),
+            0,
+            "failed",
+            0,
+        ),
         (message.into(), 7, "failed", 1),
         (
             format!("{message}\nrequired command not found"),
@@ -492,6 +498,26 @@ fn baseline_coverage_errors_and_malformed_reports_never_pass() {
         (
             json!({"paths":{"scanned":null},"results":[],"errors":[]}),
             "blocked",
+        ),
+        (
+            json!({"paths":{"scanned":["lib/module.py",null]},"results":[],"errors":[]}),
+            "blocked",
+        ),
+        (
+            json!({"paths":{"scanned":[""]},"results":[],"errors":[]}),
+            "blocked",
+        ),
+        (
+            json!({"paths":{"scanned":["bad\0path"]},"results":[],"errors":[]}),
+            "blocked",
+        ),
+        (
+            json!({"paths":{"scanned":[]},"results":[{"check_id":"python-review-formatted-sql","extra":{"severity":"WARNING"}}],"errors":[]}),
+            "blocked",
+        ),
+        (
+            json!({"paths":{"scanned":[null]},"results":[],"errors":[{}]}),
+            "failed",
         ),
         (
             json!({"paths":{"scanned":[]},"results":null,"errors":[]}),
@@ -1185,6 +1211,22 @@ fn unavailable_environment_blocks_project_checks_but_not_baseline() {
     .unwrap();
     assert_eq!(report["checks"][1]["status"], "blocked");
     assert!(diagnostics(&report["checks"][1]).contains("needs `nix`"));
+}
+
+#[test]
+fn unusable_devshell_path_cannot_fall_back_to_a_passing_host_command() {
+    let fixture = Fixture::new();
+    for path in ["", "::", "\\377"] {
+        let body = r#"printf '{"variables":{"PATH":{"type":"exported","value":"PATH_VALUE"}}}'"#
+            .replace("PATH_VALUE", path);
+        let mut manifest = devshell(&fixture, Some(&body));
+        manifest.checks[0].argv = vec!["sh".into(), "-c".into(), "touch ran".into()];
+        manifest.checks[0].requires = vec!["sh".into()];
+        let report = run_json(&fixture, &manifest);
+        assert_eq!(report["status"], "blocked", "{report}");
+        assert_eq!(report["checks"][1]["reason"], "environment");
+        assert!(!fixture.root.join("ran").exists());
+    }
 }
 
 #[test]

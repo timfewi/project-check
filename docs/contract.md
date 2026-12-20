@@ -37,8 +37,10 @@ Run commands from the project root. See the [guide](guide.md) for examples.
 Only a `WARNING` from `python-review-formatted-sql` is advisory. All other
 findings and parser errors fail the scan. The JSON field `language_coverage`
 lists the supported languages. The `json` entry covers only scripts in
-`package.json`. Use `scanned_files` to see how many files Semgrep actually read.
-Add project-specific checks for other risks and languages.
+`package.json`. `scanned_files` counts distinct file paths reported by Semgrep.
+Invalid paths or findings with no scanned files block the baseline with
+`scanner_report` unless a failure already takes precedence. An empty scan with
+no findings or errors is `not applicable`.
 
 ## Compact JSON for agents
 
@@ -89,12 +91,17 @@ rejects unknown fields. Upgrade old runners before relying on newer fields.
 | `warnings`, `expected_warnings` (v2+) | Warning policy and exact-line exceptions. See below. |
 | `environment` (v3) | Optional `{"kind":"nix-devshell"}`. `shell` defaults to `default`; `timeout_seconds` defaults to `600`. |
 
+The declared Nix devShell must return UTF-8 JSON and export a `PATH` with at
+least one nonempty entry. The runner appends the caller's `PATH` only after
+checking the devShell's value.
+
 `warnings` can be `report` (show warnings) or `fail` (fail on unexpected
 warnings). A check's policy overrides the manifest default, which is `fail` in
 v1 and `report` in v2/v3. A check with `expected_warnings` implies `fail` and
 cannot use `report`. Each exception has an exact `message` line, a `reason`, and
-a `max_count`. A single trailing line ending is ignored. No warning exception
-can turn a nonzero command exit into a pass.
+a `max_count`. Detection ignores ANSI color and style codes, but exceptions
+match the original line, including those codes. A single trailing line ending
+is ignored. No warning exception can turn a nonzero command exit into a pass.
 
 ## `.dependency-docs.json`
 

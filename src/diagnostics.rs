@@ -8,6 +8,8 @@ static WARNING: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?im)\b(?:[A-Za-z]+Warning|warning)(?:\s*\[|:)|\b[1-9]\d* warnings?\b")
         .expect("constant warning regex")
 });
+static ANSI_STYLE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\x1b\[[0-9;:]*m").expect("constant ANSI style regex"));
 static NIX_NOTICE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
     r"\Awarning: (?:Git tree '[^\r\n]+' is dirty",
@@ -38,6 +40,9 @@ static RESOURCE_EXHAUSTED: LazyLock<Regex> = LazyLock::new(|| {
 pub const RESOURCE_HINT: &str = "The host refused a new thread or process (task limit reached, errno EAGAIN). This is an environment blocker, not a code failure: retry when fewer processes run, or raise the task limit of the agent slice.";
 
 pub fn is_warning(text: &str) -> bool {
+    if text.contains('\x1b') {
+        return WARNING.is_match(&ANSI_STYLE.replace_all(text, ""));
+    }
     WARNING.is_match(text)
 }
 pub fn is_environment_failure(text: &str) -> bool {

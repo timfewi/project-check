@@ -165,9 +165,14 @@ impl Package {
             }
         }
         let scanner = root.path().join("scanner");
+        fs::write(
+            scanner.with_extension("json"),
+            r#"{"paths":{"scanned":["fixture.py"]},"results":[],"errors":[]}"#,
+        )
+        .unwrap();
         script(
             &scanner,
-            "while [ \"$#\" -gt 0 ]; do if [ \"$1\" = --json-output ]; then shift; report=$1; fi; shift; done\nprintf '%s' '{\"paths\":{\"scanned\":[\"fixture.py\"]},\"results\":[],\"errors\":[]}' > \"$report\"",
+            "while [ \"$#\" -gt 0 ]; do if [ \"$1\" = --json-output ]; then shift; report=$1; fi; shift; done\nexec cat \"$0.json\" > \"$report\"",
         );
         let rules = root.path().join("rules");
         fs::create_dir(&rules).unwrap();
@@ -240,6 +245,66 @@ fn native_cli_plan_run_profiles_json_and_usage_contract() {
             .status
             .success()
     );
+}
+
+#[test]
+fn all_status_pairs_preserve_verdict_and_exit_in_both_json_modes() {
+    let package = Package::new();
+    let checks = [
+        ("passed", "fast", 0),
+        ("failed", "fast", 3),
+        ("blocked", "fast", 127),
+        ("not applicable", "full", 3),
+    ];
+    for (baseline, scanned, errors, verdicts) in [
+        (
+            "passed",
+            json!(["fixture.py", "fixture.py"]),
+            json!([]),
+            ["passed", "failed", "blocked", "passed"],
+        ),
+        ("failed", json!([null]), json!([{}]), ["failed"; 4]),
+        (
+            "blocked",
+            json!([null]),
+            json!([]),
+            ["blocked", "failed", "blocked", "blocked"],
+        ),
+        (
+            "not applicable",
+            json!([]),
+            json!([]),
+            ["passed", "failed", "blocked", "failed"],
+        ),
+    ] {
+        let scan = json!({"paths":{"scanned":scanned},"results":[],"errors":errors});
+        fs::write(package.root.path().join("scanner.json"), scan.to_string()).unwrap();
+        for ((check, profile, exit), verdict) in checks.into_iter().zip(verdicts) {
+            let manifest = json!({"version":2,"checks":[{
+                "name":"fixture","argv":[program("sh"),"-c",format!("exit {exit}")],
+                "requires":[program("sh")],"profiles":[profile],"timeout_seconds":5
+            }]});
+            fs::write(
+                package.project.join(".project-checks.json"),
+                manifest.to_string(),
+            )
+            .unwrap();
+            for mode in ["--json", "--summary"] {
+                let (code, report) = package.report(&["fast", mode]);
+                let scan = &report["checks"][0];
+                assert_eq!(scan["status"], baseline, "{report}");
+                assert_eq!(report["checks"][1]["status"], check, "{report}");
+                assert_eq!(report["status"], verdict, "{report}");
+                assert_eq!(code, i32::from(verdict != "passed"), "{report}");
+                if baseline == "blocked" {
+                    assert_eq!(scan["reason"], "scanner_report");
+                    assert!(scan.get("scanned_files").is_none());
+                } else if baseline == "passed" {
+                    assert_eq!(scan["scanned_files"], 1);
+                }
+            }
+        }
+    }
 }
 
 #[test]

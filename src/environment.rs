@@ -199,8 +199,9 @@ pub fn load(
     if let Some(failure) = failure {
         return Ok(Loaded::blocked(spec, started, format!("{failure}\n{hint}")));
     }
-    let variables = match util::parse_json(&String::from_utf8_lossy(&captured.output))
+    let variables = match std::str::from_utf8(&captured.output)
         .map_err(|error| error.to_string())
+        .and_then(|text| util::parse_json(text).map_err(|error| error.to_string()))
         .and_then(|description| variables(&description))
     {
         Ok(variables) => variables,
@@ -248,6 +249,9 @@ pub fn variables(description: &Value) -> std::result::Result<Vec<(String, OsStri
         else {
             continue;
         };
+        if name == "PATH" && value.split(':').all(str::is_empty) {
+            return Err("the devShell exports an empty PATH".into());
+        }
         let value = if PREPENDED.contains(&name.as_str()) {
             join(value, env::var_os(name).as_deref())
         } else {

@@ -263,6 +263,29 @@ const BASELINE_LANGUAGES: &[&str] = &[
     "json",
 ];
 
+fn scanned_file_count(paths: &Value) -> Option<usize> {
+    let mut files = BTreeSet::new();
+    for entry in paths.as_array()? {
+        let path = entry.as_str()?;
+        if path.contains('\0') || path.ends_with('/') || Path::new(path).file_name().is_none() {
+            return None;
+        }
+        files.insert(path);
+    }
+    Some(files.len())
+}
+
+fn invalid_scanner_report(result: &mut Value) {
+    if result["status"] == "passed" {
+        result["status"] = json!("blocked");
+        result["reason"] = json!("scanner_report");
+    }
+    append_diagnostic(
+        result,
+        "\nScanner did not produce a valid coverage report (maximum 16 MiB).\n",
+    );
+}
+
 pub fn baseline(root: &Path, scratch: &Path, tools: &Tools, signals: &Signals) -> Result<Value> {
     if !tools.rules.is_dir() {
         return Ok(
@@ -315,11 +338,7 @@ pub fn baseline(root: &Path, scratch: &Path, tools: &Tools, signals: &Signals) -
     let parsed = util::read_limited(&report_path, MAX_SCANNER_REPORT_BYTES)
         .and_then(|text| util::parse_json(&text));
     match parsed {
-        Ok(mut report)
-            if report["paths"]["scanned"].is_array()
-                && report["results"].is_array()
-                && report["errors"].is_array() =>
-        {
+        Ok(mut report) if report["results"].is_array() && report["errors"].is_array() => {
             let findings = report["results"].as_array().expect("validated findings");
             let errors = report["errors"].as_array().expect("validated errors");
             let advisory: Vec<_> = findings
@@ -331,31 +350,32 @@ pub fn baseline(root: &Path, scratch: &Path, tools: &Tools, signals: &Signals) -
                 .cloned()
                 .collect();
             let blocking = findings.len() - advisory.len();
-            let scanned = report["paths"]["scanned"]
-                .as_array()
-                .expect("validated paths")
-                .len();
-            result["scanned_files"] = json!(scanned);
+            let scanned = scanned_file_count(&report["paths"]["scanned"])
+                .filter(|&count| count > 0 || findings.is_empty());
             let mut extra = format!(
                 "\nBaseline policy: {blocking} blocking findings, {} SQL review advisories, {} parser errors.\n",
                 advisory.len(),
                 errors.len()
             );
-            if blocking > 0 || !errors.is_empty() {
+            if (blocking > 0 || !errors.is_empty()) && result["status"] != "failed" {
                 result["status"] = json!("failed");
-                if result.get("reason").is_none() {
-                    result["reason"] = json!(if blocking > 0 {
-                        "baseline_findings"
-                    } else {
-                        "parser_errors"
-                    });
+                result["reason"] = json!(if blocking > 0 {
+                    "baseline_findings"
+                } else {
+                    "parser_errors"
+                });
+            }
+            if let Some(count) = scanned {
+                result["scanned_files"] = json!(count);
+                if count == 0 && result["status"] == "passed" {
+                    result["status"] = json!("not applicable");
+                    extra.push_str("\nNo supported source files were scanned.\n");
                 }
-            } else if scanned == 0 && result["status"] == "passed" {
-                result["status"] = json!("not applicable");
-                extra.push_str("\nNo supported source files were scanned.\n");
+            } else {
+                invalid_scanner_report(&mut result);
             }
             extra.push_str(&format!(
-                "\nThe baseline covers {} (JSON limited to package.json scripts).\n",
+                "\nSupported baseline languages: {} (JSON limited to package.json scripts).\n",
                 BASELINE_LANGUAGES.join(", ")
             ));
             result["findings"] = report["results"].take();
@@ -363,20 +383,7 @@ pub fn baseline(root: &Path, scratch: &Path, tools: &Tools, signals: &Signals) -
             result["advisory_findings"] = Value::Array(advisory);
             append_diagnostic(&mut result, &extra);
         }
-        _ => {
-            // Never downgrade an already observed failure, including F3's
-            // output overflow, just because a coverage file is missing.
-            if result["status"] != "failed" {
-                result["status"] = json!("blocked");
-                if result.get("reason").is_none() {
-                    result["reason"] = json!("scanner_report");
-                }
-            }
-            append_diagnostic(
-                &mut result,
-                "\nScanner did not produce a valid coverage report (maximum 16 MiB).\n",
-            );
-        }
+        _ => invalid_scanner_report(&mut result),
     }
     signals.check()?;
     Ok(result)
