@@ -114,6 +114,9 @@ checkout for a strict single-file check. For the project-wide policy, build
 `nix build .#supply-chain` in a trusted checkout. Run its
 `bin/check-supply-chain` from a project root, or pass specific lockfile paths.
 The command prints the recognized package counts and advisory IDs.
+For a focused review after a dependency edit, pass just the changed files,
+for example `check-supply-chain Cargo.lock ui/package-lock.json`. This also
+works inside a devShell that supplies its own package manager.
 
 | Inventory | Check |
 | --- | --- |
@@ -137,6 +140,8 @@ Database downloads happen on demand for missing or day-old snapshots.
 Set `PROJECT_CHECK_OFFLINE=1` to require fresh local data. Summaries under
 `$XDG_CACHE_HOME/project-check/supply-chain` are keyed by file contents,
 checker version and database metadata. Treat this local cache as trusted.
+An unreadable JSON summary or an invalid summary structure triggers a new
+scan. An error in the actual scan still stops the command.
 
 ### Optional user profile integration
 
@@ -149,8 +154,13 @@ PATH. The uv dispatcher falls back to the pinned uv if needed.
 - Nix develop, shell, print-dev-env, build, run and flake check
 - devenv shell, test and up
 - just setup, install, build, check, verify, test, dev, start, fast and full
-- npm ci, install, i, add and update
-- uv sync, run, add, pip and build
+- npm ci, install, i, add and update check npm ecosystem inventories only.
+- uv sync, run, add, pip and build check Python inventories only.
+
+Direct subcommand help requests and read-only `uv pip` commands such as
+`list`, `show`, `freeze`, `tree` and `check` run without a scan. A help flag
+passed to a child program or Just recipe does not exempt a build. The
+project-wide commands still check all supported inventories and Nix pins.
 
 For Cargo, point `build.rustc-wrapper` in the user Cargo configuration at
 `share/project-check/rustc-wrapper` in the profile. It checks an enclosing

@@ -98,14 +98,48 @@ pkgs.runCommand "project-supply-chain-test"
     blocked MAL-2026-1234567 uv sync
     blocked MAL-2026-1234567 npm ci
     CARGO_MANIFEST_DIR=$PWD blocked MAL-2026-1234567 "$compiler" ../tools/fake
+
+    # Rebuild damaged summaries from the local database, including blockers.
+    for report in "$XDG_CACHE_HOME/project-check/supply-chain/"*; do
+      echo '{' > "$report"
+    done
+    blocked MAL-2026-1234567 uv sync
+    blocked MAL-2026-1234567 npm ci
+    blocked MAL-2026-1234567 nix develop -c tool --help
+    blocked MAL-2026-1234567 just build --help
+
+    # A help request or environment inspection must not need a healthy project.
+    check-supply-chain --help | grep -F 'Usage: check-supply-chain'
+    echo input | npm install --help | grep -Fx input
+    echo input | uv sync -h | grep -Fx input
+    echo input | uv pip list | grep -Fx input
+    echo input | nix develop --help | grep -Fx input
+    echo input | nix flake check --help | grep -Fx input
+
+    # Isolate package-manager checks while retaining the whole-project gate.
+    sed -i 's/1\.0\.0/1.0.2/g' uv.lock requirements.txt
+    echo input | uv sync | grep -Fx input
+    rm called
+    blocked MAL-2026-1234567 npm ci
+    sed -i 's/1\.0\.0/1.0.2/g' bun.lock
+    sed -i 's/1\.0\.2/1.0.0/g' uv.lock
+    echo input | npm ci | grep -Fx input
+    rm called
+    blocked MAL-2026-1234567 uv pip install fixture
+    blocked MAL-2026-1234567 just build
     sed -i 's/1\.0\.0/1.0.1/g' Cargo.lock
     check-supply-chain Cargo.lock > log 2>&1
     grep -F 'TEST-123' log
     sed -i 's/1\.0\.[01]/1.0.2/g' Cargo.lock uv.lock go.mod requirements.txt gradle.lockfile gradle/verification-metadata.xml bun.lock
     check-supply-chain
+    for report in "$XDG_CACHE_HOME/project-check/supply-chain/"*; do
+      echo '{"count":1,"findings":[null]}' > "$report"
+    done
+    check-supply-chain
     echo input | nix develop | grep -Fx input
     test -e called
     touch -d '2 days ago' "$XDG_CACHE_HOME/osv-scalibr/PyPI/all.zip"
+    echo input | npm ci --offline | grep -Fx input
     if uv sync --offline >log 2>&1; then exit 1; fi
     grep -F 'offline mode requires' log
     echo 'invalid' > "$XDG_CACHE_HOME/osv-scalibr/crates.io/all.zip"

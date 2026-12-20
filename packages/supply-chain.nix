@@ -57,6 +57,13 @@ let
     for executable in "''${candidates[@]}"; do
       if [[ $executable -ef $0 ]]; then continue; fi
       if [[ $executable != /* ]]; then continue; fi
+      # Only direct help requests are inert. A child process or a Just
+      # recipe may receive its own --help after the build has started.
+      if [[ $tool != just && $# == 2 && ( $2 == --help || $2 == -h ) ]] ||
+         [[ $# == 3 && ( $3 == --help || $3 == -h ) &&
+            ( ( $tool == uv && $1 == pip ) || ( $tool == nix && $1 == flake ) ) ]]; then
+        exec "$executable" "$@"
+      fi
       case "$tool" in
         nix|devenv)
           if [[ $tool == nix && ''${1:-} == flake && ''${2:-} == check ]]; then
@@ -75,12 +82,17 @@ let
             setup|install|build|check|verify|test|dev|start|fast|full) ${scan}/bin/check-supply-chain --automatic ;;
           esac ;;
         uv)
+          if [[ ''${1:-} == pip ]]; then
+            case "''${2:-}" in
+              list|freeze|show|tree|check) exec "$executable" "$@" ;;
+            esac
+          fi
           case "''${1:-}" in
-            sync|run|add|pip|build) ${scan}/bin/check-supply-chain --automatic ;;
+            sync|run|add|pip|build) ${scan}/bin/check-supply-chain --automatic-uv ;;
           esac ;;
         npm)
           case "''${1:-}" in
-            ci|install|i|add|update) ${scan}/bin/check-supply-chain --automatic ;;
+            ci|install|i|add|update) ${scan}/bin/check-supply-chain --automatic-npm ;;
           esac ;;
       esac
       exec "$executable" "$@"

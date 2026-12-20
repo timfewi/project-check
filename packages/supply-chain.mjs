@@ -11,8 +11,15 @@ const checker = "@checker@";
 const yq = "@yq@";
 let root = process.argv[2];
 const args = process.argv.slice(3);
+if (args.length === 1 && ["--help", "-h"].includes(args[0])) {
+  console.log("Usage: check-supply-chain [LOCKFILE...]");
+  console.log("Check the listed inventories or discover all supported files in the current project.");
+  console.log("Example: check-supply-chain Cargo.lock ui/package-lock.json");
+  process.exit(0);
+}
 const compile = args[0] === "--compile";
-const automatic = compile || args[0] === "--automatic";
+const scope = new Map([["--automatic-uv", "PyPI"], ["--automatic-npm", "npm"]]).get(args[0]);
+const automatic = compile || !!scope || args[0] === "--automatic";
 if (automatic) args.shift();
 const cache = process.env.XDG_CACHE_HOME || join(homedir(), ".cache");
 const reports = join(cache, "project-check", "supply-chain");
@@ -39,6 +46,7 @@ function discover(dir, files, nested = false) {
     if (entry.isDirectory()) {
       if (!name.startsWith(".") && !skip.has(name)) discover(file, files, true);
     } else if (nixLocks.has(name) || ecosystems.has(name)) {
+      if (scope && ecosystems.get(name) !== scope) continue;
       if (name !== "verification-metadata.xml" || basename(dir) === "gradle") files.push(file);
     }
   }
@@ -99,6 +107,20 @@ function summarize(result) {
   return { count: packages.length, findings };
 }
 
+function cachedReport(path) {
+  try {
+    const report = JSON.parse(text(path));
+    if (Number.isSafeInteger(report?.count) && report.count > 0 &&
+        Array.isArray(report.findings) && report.findings.every(finding =>
+          finding && typeof finding.id === "string" && typeof finding.name === "string" &&
+          typeof finding.version === "string" && typeof finding.malware === "boolean" &&
+          (!finding.id.startsWith("MAL-") || finding.malware))) return report;
+  } catch (error) {
+    if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
+  }
+  // An invalid or missing summary requires a new scan of the inventory.
+}
+
 function scan(name, contents, ecosystem) {
   const inputHash = digest(contents);
   const inventory = name;
@@ -116,8 +138,8 @@ function scan(name, contents, ecosystem) {
       info.ino, info.size, info.ctimeMs])));
   };
   if (!refresh) {
-    const previous = fingerprint();
-    if (stat(previous)?.isFile()) return JSON.parse(text(previous));
+    const previous = cachedReport(fingerprint());
+    if (previous) return previous;
   }
   if (automatic && !compile) {
     console.error("project-check: checking " + name + " against OSV" + (refresh ? " (refreshing)" : ""));
