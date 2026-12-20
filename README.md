@@ -114,7 +114,7 @@ no checks are silently omitted because of the operating system. Nix commands and
 Nix documentation sources still require Nix; JSON/TOML/Python-literal sources do
 not. The repository's own authoritative gate intentionally remains Nix-based.
 
-For development without Nix, use Rust 1.88+ and Git:
+For development without Nix, use Rust 1.98+ and Git:
 
 ```sh
 cargo fmt --all -- --check

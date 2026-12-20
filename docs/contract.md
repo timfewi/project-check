@@ -111,6 +111,15 @@ paths. Source kinds are `json` and `toml` (with `path`), `python-literal` (with
 `{{source.key}}`, optionally with `| json` or `| table`. Paths must stay inside
 the project without symlinks. Targets must be `.md` files in existing directories.
 
+For `python-literal`, the renderer parses the whole module with Ruff's Rust
+parser and reads the first plain top-level assignment to the named symbol.
+It never imports the module. Chained assignments work. Annotations, computed
+values and interpolated strings cannot supply the literal. Strings must be
+representable as UTF-8. Integer literals retain their exact value in every
+supported base. Floats and complex components use binary64. Equal dictionary
+keys keep the first key and the last value, so `True`, `1` and `1.0` share
+one entry. The `table` filter requires mutually comparable keys.
+
 `project-docs` reads without writing and exits `1` for stale output.
 `project-docs --write` refreshes only the declared targets. `fast`, `full`, and
 `watch` runs do this automatically when the manifest exists; `baseline` and

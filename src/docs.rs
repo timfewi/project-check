@@ -348,8 +348,17 @@ fn float_string(value: f64) -> String {
     if value == f64::NEG_INFINITY {
         return "-inf".into();
     }
-    let text = format!("{value:?}");
-    if let Some((mantissa, exponent)) = text.split_once('e') {
+    // Choose the even last digit when two shortest decimals are equally
+    // close. Rust's Debug formatter rounds these ties away from zero.
+    let mut buffer = zmij::Buffer::new();
+    let text = buffer.format_finite(value);
+    // Python switches to scientific notation one decade earlier than zmij.
+    if let Some(digits) = text.trim_start_matches('-').strip_prefix("0.0000") {
+        let sign = if value.is_sign_negative() { "-" } else { "" };
+        let (first, rest) = digits.split_at(1);
+        let point = if rest.is_empty() { "" } else { "." };
+        format!("{sign}{first}{point}{rest}e-05")
+    } else if let Some((mantissa, exponent)) = text.split_once('e') {
         let exponent: i32 = exponent.parse().expect("formatted float exponent");
         format!(
             "{mantissa}e{}{exponent:02}",
@@ -357,7 +366,7 @@ fn float_string(value: f64) -> String {
             exponent = exponent.abs()
         )
     } else {
-        text
+        text.to_owned()
     }
 }
 
@@ -579,24 +588,26 @@ fn compare_integers(a: &str, b: &str) -> std::cmp::Ordering {
         }
     }
 }
+// Produce all integer digits, even when the shortest float spelling would
+// round them. Python treats both signs of zero as the same dictionary key.
+fn integral_digits(value: f64) -> String {
+    debug_assert!(value.is_finite() && value.fract() == 0.0);
+    if value == 0.0 {
+        "0".into()
+    } else {
+        format!("{value:.0}")
+    }
+}
 fn compare_integer_float(integer: &str, float: f64) -> std::cmp::Ordering {
     use std::cmp::Ordering;
-    if float.is_nan() {
-        return Ordering::Equal;
-    }
+    debug_assert!(!float.is_nan());
     if float == f64::INFINITY {
         return Ordering::Less;
     }
     if float == f64::NEG_INFINITY {
         return Ordering::Greater;
     }
-    let truncated = float.trunc();
-    let truncated = if truncated == 0.0 {
-        "0".into()
-    } else {
-        format!("{truncated:.0}")
-    };
-    let order = compare_integers(integer, &truncated);
+    let order = compare_integers(integer, &integral_digits(float.trunc()));
     if order != Ordering::Equal || float.fract() == 0.0 {
         order
     } else if float > 0.0 {
@@ -605,39 +616,16 @@ fn compare_integer_float(integer: &str, float: f64) -> std::cmp::Ordering {
         Ordering::Greater
     }
 }
-fn integer_key(value: &Value) -> Option<&str> {
-    match value {
-        Value::Integer(v) => Some(v),
-        Value::Bool(v) => Some(if *v { "1" } else { "0" }),
-        _ => None,
-    }
+enum Real<'a> {
+    Integer(&'a str),
+    Float(f64),
 }
-fn compare_keys(a: &Value, b: &Value) -> Option<std::cmp::Ordering> {
-    if let (Some(a), Some(b)) = (integer_key(a), integer_key(b)) {
-        return Some(compare_integers(a, b));
-    }
-    if let (Some(a), Value::Float(b)) = (integer_key(a), b) {
-        return Some(compare_integer_float(a, *b));
-    }
-    if let (Value::Float(a), Some(b)) = (a, integer_key(b)) {
-        return Some(compare_integer_float(b, *a).reverse());
-    }
-    match (a, b) {
-        (Value::Float(a), Value::Float(b)) => {
-            Some(a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
-        }
-        (Value::String(a), Value::String(b)) => Some(a.cmp(b)),
-        (Value::Bytes(a), Value::Bytes(b)) => Some(a.cmp(b)),
-        (Value::Tuple(a), Value::Tuple(b)) => {
-            for (a, b) in a.iter().zip(b) {
-                if !python_literal::equivalent(a, b) {
-                    return compare_keys(a, b);
-                }
-            }
-            Some(a.len().cmp(&b.len()))
-        }
-        _ if python_literal::equivalent(a, b) => Some(std::cmp::Ordering::Equal),
-        _ => None,
+fn real_key(value: &Value) -> Real<'_> {
+    match value {
+        Value::Integer(v) => Real::Integer(v),
+        Value::Bool(v) => Real::Integer(if *v { "1" } else { "0" }),
+        Value::Float(v) | Value::Complex(v, 0.0) => Real::Float(*v),
+        _ => unreachable!("validated real numeric key"),
     }
 }
 fn scalar_string(value: &Value) -> DocResult<String> {
@@ -672,9 +660,6 @@ fn sortable_key(value: &Value) -> bool {
 // real complex numbers share the numeric domain, preserving Python tuple-key
 // equality with real numbers without breaking transitivity.
 fn total_compare_keys(a: &Value, b: &Value) -> std::cmp::Ordering {
-    if python_literal::equivalent(a, b) {
-        return std::cmp::Ordering::Equal;
-    }
     let rank = |value: &Value| match value {
         Value::Integer(_) | Value::Bool(_) | Value::Float(_) => 0,
         Value::Complex(_, imaginary) if *imaginary == 0.0 => 0,
@@ -706,25 +691,51 @@ fn total_compare_keys(a: &Value, b: &Value) -> std::cmp::Ordering {
             .partial_cmp(br)
             .expect("non-NaN key")
             .then_with(|| ai.partial_cmp(bi).expect("non-NaN key")),
-        _ => {
-            let a_real;
-            let b_real;
-            let a = if let Value::Complex(real, _) = a {
-                a_real = Value::Float(*real);
-                &a_real
-            } else {
-                a
-            };
-            let b = if let Value::Complex(real, _) = b {
-                b_real = Value::Float(*real);
-                &b_real
-            } else {
-                b
-            };
-            compare_keys(a, b).expect("validated real numeric keys")
+        (Value::Null, Value::Null) | (Value::Ellipsis, Value::Ellipsis) => {
+            std::cmp::Ordering::Equal
         }
+        _ => match (real_key(a), real_key(b)) {
+            (Real::Integer(a), Real::Integer(b)) => compare_integers(a, b),
+            (Real::Integer(a), Real::Float(b)) => compare_integer_float(a, b),
+            (Real::Float(a), Real::Integer(b)) => compare_integer_float(b, a).reverse(),
+            (Real::Float(a), Real::Float(b)) => a.partial_cmp(&b).expect("non-NaN key"),
+        },
     }
 }
+
+// Python compares tuples at their first unequal component. Complex numbers
+// can participate in equal prefixes but have no less-than relation.
+fn compare_keys(a: &Value, b: &Value) -> Option<std::cmp::Ordering> {
+    use std::cmp::Ordering;
+    if let (Value::Tuple(a), Value::Tuple(b)) = (a, b) {
+        for (a, b) in a.iter().zip(b) {
+            let order = compare_keys(a, b)?;
+            if order != Ordering::Equal {
+                return Some(order);
+            }
+        }
+        return Some(a.len().cmp(&b.len()));
+    }
+    let order = total_compare_keys(a, b);
+    match (a, b) {
+        (Value::String(_), Value::String(_))
+        | (Value::Bytes(_), Value::Bytes(_))
+        | (
+            Value::Integer(_) | Value::Bool(_) | Value::Float(_),
+            Value::Integer(_) | Value::Bool(_) | Value::Float(_),
+        ) => Some(order),
+        _ => (order == Ordering::Equal).then_some(order),
+    }
+}
+
+fn contains_complex(key: &Value) -> bool {
+    match key {
+        Value::Complex(..) => true,
+        Value::Tuple(items) => items.iter().any(contains_complex),
+        _ => false,
+    }
+}
+
 fn table(value: &Value) -> DocResult<String> {
     let Value::Map(entries) = value else {
         return Err(DocError::new("Documentation tables require a flat object"));
@@ -739,14 +750,20 @@ fn table(value: &Value) -> DocResult<String> {
         return Err(DocError::new("Documentation table keys must be comparable"));
     }
     let mut entries: Vec<_> = entries.iter().collect();
-    let mut incomparable = false;
-    entries.sort_by(|(a, _), (b, _)| {
-        if compare_keys(a, b).is_none() {
-            incomparable = true;
-        }
-        total_compare_keys(a, b)
-    });
-    if incomparable {
+    entries.sort_by(|(a, _), (b, _)| total_compare_keys(a, b));
+    // Adjacent keys suffice except when equal tuple prefixes hide a complex
+    // value, e.g. (1+0j, 0), (1, 1), (2, 2). Only bounded Python literals
+    // can supply complex keys. Check those against every other key.
+    if entries
+        .windows(2)
+        .any(|pair| compare_keys(&pair[0].0, &pair[1].0).is_none())
+        || entries.iter().any(|(key, _)| {
+            contains_complex(key)
+                && entries
+                    .iter()
+                    .any(|(other, _)| compare_keys(key, other).is_none())
+        })
+    {
         return Err(DocError::new("Documentation table keys must be comparable"));
     }
     let cell = |v: &Value| scalar_string(v).map(|s| s.replace('|', "\\|").replace('\n', " "));
@@ -1529,6 +1546,36 @@ mod tests {
             "123456789012345678901234567890 0 1e-07 1e+20 -0.0 inf"
         );
         assert_eq!(render("{{overflow | json}}", &value).unwrap(), "Infinity");
+    }
+
+    #[test]
+    fn python_numeric_spelling_uses_even_ties_and_preserves_signed_zero() {
+        let value = python_literal::parse(
+            "X = (1000000000000000.25, -1000000000000000.75, -0.0, -0j, -0.0-0j, 0.0001, 0.00001, -0.0000123, 5e-324, 1e999)",
+            "X",
+        ).unwrap();
+        assert_eq!(
+            scalar_string(&value).unwrap(),
+            "(1000000000000000.2, -1000000000000000.8, -0.0, (-0-0j), (-0-0j), 0.0001, 1e-05, -1.23e-05, 5e-324, inf)"
+        );
+        assert_eq!(json_float(1e15 + 0.25), "1000000000000000.2");
+    }
+
+    #[test]
+    fn table_comparability_is_independent_of_sort_comparisons() {
+        let valid = python_literal::parse("X = {(1, 1): 'b', (1-0j, 0): 'a'}", "X").unwrap();
+        assert!(
+            table(&valid)
+                .unwrap()
+                .ends_with("| ((1-0j), 0) | a |\n| (1, 1) | b |")
+        );
+        for source in [
+            "X = {(1+0j, 0): 'a', (1, 1): 'b', (2, 2): 'c'}",
+            "X = {(2, 2): 'c', (1, 1): 'b', (1+0j, 0): 'a'}",
+        ] {
+            let value = python_literal::parse(source, "X").unwrap();
+            assert!(table(&value).unwrap_err().message.contains("comparable"));
+        }
     }
 
     #[test]

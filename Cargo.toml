@@ -2,7 +2,7 @@
 name = "project-check"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.98"
 license = "MIT"
 description = "Explicit, bounded, argv-only project verification"
 
@@ -17,14 +17,17 @@ test = false
 bench = false
 
 [dependencies]
+num-bigint = "=0.4.8"
 regex = "=1.13.1"
-rustpython-parser = { version = "=0.4.0", default-features = false, features = ["location", "num-bigint"] }
+ruff_python_ast = "=0.0.25"
+ruff_python_parser = "=0.0.25"
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = { version = "=1.0.157", features = ["preserve_order", "arbitrary_precision"] }
 sha2 = "=0.11.1"
 tempfile = "=3.27.0"
 toml = { version = "=1.2.1", features = ["preserve_order"] }
 toml_parser = "=1.1.5"
+zmij = "=1.0.23"
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "=0.32.0", features = ["fs", "poll", "signal", "process"] }

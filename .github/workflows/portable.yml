@@ -55,8 +55,8 @@ jobs:
           architecture: ${{ matrix.python_arch }}
       - name: Install the declared minimum Rust toolchain
         run: |
-          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
-          rustup default 1.88.0
+          rustup toolchain install 1.98.0 --profile minimal --component rustfmt --component clippy
+          rustup default 1.98.0
       - name: Formatting, lint and native contracts
         run: |
           cargo fmt --all -- --check
