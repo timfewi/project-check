@@ -29,9 +29,13 @@ query_paths() {
   fi
 
   query_paths --cached --others --exclude-standard -- '*.nix' > "$paths"
-  mapfile -d '' -t nix_files < "$paths"
+  # Use positional arguments for NUL-delimited paths on macOS Bash 3.2.
+  set --
+  while IFS= read -r -d '' path; do
+    set -- "$@" "$path"
+  done < "$paths"
   just --fmt --check
-  nix fmt --no-write-lock-file -- --check "${nix_files[@]}"
+  nix fmt --no-write-lock-file -- --check "$@"
 )
 nix flake check --all-systems --no-write-lock-file --no-build .
 project_check_system="$(nix eval --impure --raw --expr builtins.currentSystem)"
