@@ -112,7 +112,8 @@ jobs:
           export SEMGREP_SETTINGS_FILE="$RUNNER_TEMP/semgrep-settings.yml"
           export SEMGREP_LOG_FILE="$RUNNER_TEMP/semgrep.log"
           mkdir -p "$RUNNER_TEMP/foreign/project/lib"
-          cp tests/portable-quality/foreign.py "$RUNNER_TEMP/foreign/project/lib/foreign.py"
+          cp tests/portable-quality/foreign.* "$RUNNER_TEMP/foreign/project/lib/"
+          cp tests/portable-quality/package.jsonc "$RUNNER_TEMP/foreign/project/lib/package.json"
           scanner="$RUNNER_TEMP/project check installed/lib/semgrep/bin/semgrep"
           if [[ "$RUNNER_OS" == Windows ]]; then scanner="$RUNNER_TEMP/project check installed/lib/semgrep/Scripts/semgrep.exe"; fi
           "$scanner" scan --config .semgrep/portable --strict --json --no-rewrite-rule-ids \
