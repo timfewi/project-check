@@ -32,6 +32,7 @@ fn script(path: &Path, code: &str) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn capture_waits_briefly_for_a_program_still_open_for_writing() {
     let root = tempfile::tempdir().unwrap();
@@ -529,7 +530,7 @@ fn interrupting_automatic_docs_cleans_up_its_separate_evaluation_group() {
     fs::create_dir(&bin).unwrap();
     script(
         &bin.join("nix"),
-        "[ \"$*\" = 'eval --offline --no-write-lock-file --json path:.#example' ] || exit 4; printf '%s' \"$$\" > child.pid; exec sleep 30",
+        "[ \"$*\" = 'eval --offline --no-write-lock-file --json path:.#example' ] || exit 4; printf '%s' \"$$\" > child.pid; while :; do printf x >> evaluation.heartbeat; sleep 0.05; done",
     );
     let mut command = package.command(&["fast", "--json"]);
     let path = std::env::var_os("PATH").unwrap();
@@ -542,7 +543,13 @@ fn interrupting_automatic_docs_cleans_up_its_separate_evaluation_group() {
     wait_path(&marker);
     let pid = fs::read_to_string(marker).unwrap().parse().unwrap();
     running_cli.known_child = Some(pid);
+    let heartbeat = package.project.join("evaluation.heartbeat");
+    wait_path(&heartbeat);
     assert_eq!(running_cli.signal_and_wait(Signal::SIGTERM), 143);
+    let length = fs::metadata(&heartbeat).unwrap().len();
+    std::thread::sleep(Duration::from_millis(250));
+    assert_eq!(fs::metadata(&heartbeat).unwrap().len(), length);
+    #[cfg(target_os = "linux")]
     assert!(!running(pid), "documentation evaluation survived signal");
     running_cli.known_child = None;
     assert!(!package.project.join("generated.md").exists());
