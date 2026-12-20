@@ -221,7 +221,7 @@ pub fn watch(root: &Path, output: Output, tools: &Tools, signals: &Signals) -> R
             previous = current;
             changed_at = Some(Instant::now());
         }
-        if !changed_at.is_some_and(|time| time.elapsed() >= Duration::from_millis(500)) {
+        if changed_at.is_none_or(|time| time.elapsed() < Duration::from_millis(500)) {
             continue;
         }
         let (loaded, compiled) = match manifest::load(root).and_then(|loaded| {

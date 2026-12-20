@@ -122,8 +122,7 @@ pub fn apply(check: &Check, output: &str, toolchain_hint: &str, result: &mut Val
         if check.warnings == WarningPolicy::Report {
             if total > 0 {
                 extra.push_str(&format!(
-                    "\n{} warning lines reported; this check declares warnings: report.\n",
-                    total
+                    "\n{total} warning lines reported; this check declares warnings: report.\n"
                 ));
             }
         } else if unexpected {
