@@ -8,7 +8,7 @@ pkgs.runCommand "check-lockfiles-test"
     nativeBuildInputs = [
       checkLockfiles
       pkgs.python3
-      pkgs.bun
+      (import ../bun.nix pkgs)
     ];
   }
   ''

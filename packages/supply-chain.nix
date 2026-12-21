@@ -8,7 +8,7 @@ let
   scan = pkgs.writeShellScriptBin "check-supply-chain" ''
     project=$PWD
     cd / || exit 1
-    exec ${pkgs.bun}/bin/bun --no-install --no-env-file --config=${emptyConfig} ${program} "$project" "$@"
+    exec ${(import ../bun.nix pkgs)}/bin/bun --no-install --no-env-file --config=${emptyConfig} ${program} "$project" "$@"
   '';
   gradleInit = pkgs.writeText "project-check.init.gradle" ''
     gradle.beforeSettings { settings ->
